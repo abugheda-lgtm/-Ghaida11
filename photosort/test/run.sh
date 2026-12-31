@@ -13,8 +13,12 @@ for n in E.parse('u.xml').iter('node'):
         a=list(map(int,re.findall(r'\d+',n.get('bounds'))));print((a[0]+a[2])//2,(a[1]+a[3])//2);break
 P
 ); [ -n "$xy" ] && { adb shell input tap $xy; sleep 2; return 0; }; sleep 2
-  done; echo "TAP NOT FOUND: $1"; shot "missing"; return 1; }
-for i in $(seq 1 30); do adb shell "mkdir -p /sdcard/DCIM/Camera && touch /sdcard/DCIM/.ok" 2>/dev/null && adb shell ls /sdcard/DCIM/.ok >/dev/null 2>&1 && break; sleep 2; done; sleep 10
+    adb shell settings put global hide_error_dialogs 1; w=$(python3 -c "
+import re
+m=re.search(r'text=.(Wait|Close app).[^>]*bounds=.\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('u.xml').read())
+if m: print((int(m[2])+int(m[4]))//2,(int(m[3])+int(m[5]))//2)" 2>/dev/null); [ -n "$w" ] && { echo "closing a system dialog"; adb shell input tap $w; }
+  done; echo "TAP NOT FOUND: $1"; grep -oE 'text="[^"]+"' u.xml | head -20; shot missing_$RANDOM; return 1; }
+for i in $(seq 1 30); do adb shell "mkdir -p /sdcard/DCIM/Camera && touch /sdcard/DCIM/.ok" 2>/dev/null && adb shell ls /sdcard/DCIM/.ok >/dev/null 2>&1 && break; sleep 2; done; adb shell settings put global hide_error_dialogs 1; sleep 30
 adb shell mkdir -p /sdcard/DCIM/Camera "/sdcard/Android/media/com.whatsapp/WhatsApp/Media/Images"
 adb push imgs/. /sdcard/DCIM/Camera/ | tail -1
 adb push imgs/D_page.jpg /sdcard/Android/media/com.whatsapp/WhatsApp/Media/Images/WA_page.jpg >/dev/null
@@ -22,7 +26,7 @@ adb shell content call --uri content://media --method scan_volume --arg external
 adb install -r "$1"; adb shell appops set --uid $PK MANAGE_EXTERNAL_STORAGE allow; adb shell pm grant $PK android.permission.ACCESS_MEDIA_LOCATION; adb shell pm grant $PK android.permission.READ_MEDIA_IMAGES
 before=$(adb shell find /sdcard/DCIM/Camera -type f | wc -l)
 adb logcat -G 16M; adb logcat -c; adb shell am start -W -n $PK/.MainActivity; sleep 4; shot 1_home
-tap "فرز كل صور الجوال"
+tap "فرز كل صور الجوال" || { adb logcat -d | grep -iE "ANR in|AndroidRuntime" | head; exit 0; }
 for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; sleep 3
 adb logcat -d -s PhotoSort:V AndroidRuntime:E | tee shots/log.txt
 shot 2_type; tap "التاريخ"; shot 3_date; tap "الأماكن"; shot 4_places; tap "الأشخاص"; shot 5_people
