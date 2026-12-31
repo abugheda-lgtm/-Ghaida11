@@ -16,11 +16,13 @@ import java.util.*;
 final class Classifier implements AutoCloseable {
     static boolean log;
     private static final Set<String> PAPER = new HashSet<>(Arrays.asList("Paper", "Receipt", "Passport", "Newspaper", "News", "Menu", "Handwriting", "Document")),
-        PEOPLE = new HashSet<>(Arrays.asList("Selfie", "Baby", "Bride", "Groom", "Beard", "Moustache", "Smile", "Laugh", "Grandparent", "Bangs", "Crowd", "Team", "Crew", "Dude", "Person")),
+        PEOPLE = new HashSet<>(Arrays.asList("Selfie", "Baby", "Bride", "Groom", "Beard", "Moustache", "Smile", "Laugh", "Grandparent", "Bangs", "Crowd", "Team", "Crew", "Dude")),
         VIEWS = new HashSet<>(Arrays.asList("Himalayan", "Iceberg", "Cliff", "Sunset", "Sky", "Rock", "Jungle", "Dune", "Desert", "Glacier", "Forest", "Ice",
             "Mountain", "Sand", "Beach", "Rainbow", "Field", "Canyon", "Prairie", "Swamp", "Waterfall", "Storm", "Fog", "Lightning", "Aurora", "Moon", "Star",
             "Volcano", "Soil", "Lake", "River", "Reef", "Pier", "Bridge", "Tower", "Church", "Cathedral", "Castle", "Temple", "Mosque", "Palace", "Building",
-            "Skyscraper", "Lighthouse", "Barn", "Dam", "Monument", "Ruins", "Skyline", "Plant", "Flora", "Flower", "Petal", "Branch", "Garden", "Ranch", "Farm", "Road"));
+            "Skyscraper", "Lighthouse", "Barn", "Dam", "Monument", "Ruins", "Skyline", "Plant", "Flora", "Flower", "Petal", "Branch", "Garden", "Ranch", "Farm", "Road")),
+        // indoor things and meals often come with "Building" or "Flower" too
+        NOT_VIEW = new HashSet<>(Arrays.asList("Food", "Cuisine", "Tableware", "Cup", "Fruit", "Vegetable", "Room", "Desk", "Chair", "Bedroom", "Kitchen", "Bus", "Car"));
 
     private final FaceDetector faces = FaceDetection.getClient(new FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -60,15 +62,17 @@ final class Classifier implements AutoCloseable {
             if (e != null) found.add(new Photo.Face(e, r.exactCenterX() / w, r.exactCenterY() / h, r.width() / (float) w));
         }
         p.faces = found;
-        float doc = 0, person = 0, view = 0;
+        float doc = 0, person = 0, view = 0, not = 0;
         StringBuilder names = new StringBuilder();
         for (ImageLabel l : Tasks.await(labeler.process(im))) {
             float c = l.getConfidence();
             if (PAPER.contains(l.getText())) doc = Math.max(doc, c);
             if (PEOPLE.contains(l.getText())) person = Math.max(person, c);
             if (VIEWS.contains(l.getText())) view = Math.max(view, c);
+            if (NOT_VIEW.contains(l.getText())) not = Math.max(not, c);
             if (log) names.append(l.getText()).append(String.format(Locale.US, "=%.2f ", c));
         }
+        if (not >= 0.7f && not > view - 0.15f) view = 0;
         int k = Math.max(1, Math.round(Math.max(w, h) / 640f));
         Bitmap s = k == 1 ? b : Bitmap.createScaledBitmap(b, w / k, h / k, true);
         int[] px = new int[s.getWidth() * s.getHeight()];
@@ -86,7 +90,7 @@ final class Classifier implements AutoCloseable {
 
     static int decide(float face, float person, float doc, float view, float paper, int chars) {
         if (face >= 0.12f) return Photo.PEOPLE;
-        if (chars >= 120 || (doc >= 0.6f && chars >= 15) || (paper >= 0.3f && chars >= 15) || (paper >= 0.45f && (doc >= 0.5f || view < 0.6f))) return Photo.DOCS;
+        if (chars >= 120 || (doc >= 0.6f && (chars >= 15 || paper >= 0.25f)) || (paper >= 0.4f && chars >= 30 && view < 0.6f) || (paper >= 0.85f && view < 0.5f && face == 0)) return Photo.DOCS;
         if (face >= 0.003f || person >= 0.8f) return Photo.PEOPLE;
         if (view >= 0.6f) return Photo.VIEWS;
         return Photo.OTHER;

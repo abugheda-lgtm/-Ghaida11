@@ -16,7 +16,6 @@ final class Embedder implements AutoCloseable {
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
     private final String input;
-    private int shown;
 
     Embedder(Context c) throws IOException, OrtException {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
@@ -42,11 +41,6 @@ final class Embedder implements AutoCloseable {
         if (ex * my - ey * mx < 0) for (int i : new int[]{0, 1, 4, 5}) { float t = src[i]; src[i] = src[i + 2]; src[i + 2] = t; }
         Bitmap a = Bitmap.createBitmap(N, N, Bitmap.Config.ARGB_8888);
         new Canvas(a).drawBitmap(b, align(src), new Paint(Paint.FILTER_BITMAP_FLAG));
-        if (Classifier.log && shown++ < 12) {
-            ByteArrayOutputStream o = new ByteArrayOutputStream();
-            a.compress(Bitmap.CompressFormat.JPEG, 80, o);
-            android.util.Log.i("PhotoSort", "CROP " + android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP));
-        }
         int[] px = new int[N * N];
         a.getPixels(px, 0, N, 0, 0, N, N);
         float[] x = new float[3 * N * N];
