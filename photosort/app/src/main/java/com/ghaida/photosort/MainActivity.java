@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.*;
 import android.util.*;
+import android.util.Base64;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
