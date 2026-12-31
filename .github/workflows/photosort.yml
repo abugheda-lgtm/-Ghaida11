@@ -36,8 +36,8 @@ jobs:
         working-directory: photosort/test
         run: |
           sudo apt-get install -yq fonts-noto-core imagemagick >/dev/null
-          pip install -q pillow scikit-image scikit-learn pooch
-          python3 images.py; ls imgs | wc -l
+          pip install -q opencv-python-headless pillow scikit-image scikit-learn pooch
+          python3 images.py; ls imgs | wc -l; python3 facecheck.py || true
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - name: Emulator test

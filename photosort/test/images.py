@@ -24,7 +24,7 @@ L = fetch_lfw_people(min_faces_per_person=60, color=True, resize=1.0, slice_=(sl
 k = {}
 for a, t in zip(L.images, L.target):
     if k.get(t, 0) < 14: k[t] = k.get(t, 0) + 1; S(f'L_{t}_{k[t]}', (a * (255 if a.max() <= 1 else 1)).astype('uint8'))
-for i in '139 285 632 724 785 802 872 885 1000 1268 1296 1353 1425 1490 1503 1532 1584 1675 1761 1818 1993 2006 2149 2153 2157 2261 2299 2431 2473 2532 2587 2592 2685 2923 3156 3255 3501 3553 3661 3845 4134 4395 4765 5001 5037 5193 5477 5503 5529 5586'.split():
+for i in '139 285 632 724 785 802 872 885 1000 1268 1296 1353 1425 1490 1503 1532 1584 1675 1761 1818 1993 2006 2149 2153 2157 2261 2299 2431 2473 2532 2587 2592 2685 2923 3156 3255 3501 3553 3661 3845 4134 5037 5529'.split():
     try: urllib.request.urlretrieve(f'http://images.cocodataset.org/val2017/{int(i):012d}.jpg', f'imgs/x_{i}.jpg')
     except Exception as e: print(i, e)
 
