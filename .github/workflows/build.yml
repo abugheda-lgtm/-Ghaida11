@@ -1,0 +1,1124 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: AndroidManifest.xml
+        run: |
+          cat > AndroidManifest.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.jaber.fastcopy" android:versionCode="1" android:versionName="1.0">
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application android:label="@string/app_name" android:icon="@mipmap/icon"
+                  android:supportsRtl="true" android:allowBackup="false"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".CopyService" android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          END_OF_FILE
+      - name: icon_fg.xml
+        run: |
+          mkdir -p res/drawable
+          cat > res/drawable/icon_fg.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FFFFFF" android:pathData="M32,42 L60,42 L60,33 L78,47 L60,61 L60,52 L32,52 Z" />
+              <path android:fillColor="#9FE3C8" android:pathData="M76,60 L48,60 L48,52 L30,65 L48,78 L48,70 L76,70 Z" />
+          </vector>
+          END_OF_FILE
+      - name: icon.xml
+        run: |
+          mkdir -p res/mipmap-anydpi-v26
+          cat > res/mipmap-anydpi-v26/icon.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/icon_bg" />
+              <foreground android:drawable="@drawable/icon_fg" />
+          </adaptive-icon>
+          END_OF_FILE
+      - name: strings.xml
+        run: |
+          mkdir -p res/values
+          cat > res/values/strings.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><string name="app_name">النسخ السريع</string><color name="icon_bg">#0B6E4F</color></resources>
+          END_OF_FILE
+      - name: CopyService.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/CopyService.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ServiceInfo;
+          import android.media.MediaScannerConnection;
+          import android.os.*;
+          import java.util.*;
+
+          /** Keeps the copy running with the screen off or the app in the background. */
+          public class CopyService extends Service {
+              static volatile Engine engine;
+              static volatile boolean running;
+              static volatile double speed;
+              private static final String CH = "copy";
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private PowerManager.WakeLock lock;
+              private long lastBytes, lastTime;
+
+              static boolean start(final Context c, List<Node> src, Node dst, int mode) {
+                  if (running) return false;
+                  final Context app = c.getApplicationContext();
+                  final List<String> scan = new ArrayList<>();
+                  engine = new Engine(src, dst, mode, new Engine.Listener() {
+                      public void copied(Node n) {
+                          if (!(n instanceof FileNode)) return;
+                          synchronized (scan) {
+                              scan.add(n.id());
+                              if (scan.size() >= 200) flush(app, scan);
+                          }
+                      }
+                  });
+                  toScan = scan;
+                  speed = 0;
+                  running = true;
+                  try {
+                      c.startForegroundService(new Intent(c, CopyService.class));
+                  } catch (RuntimeException e) {
+                      running = false;
+                      throw e;
+                  }
+                  return true;
+              }
+              private static List<String> toScan;
+              /** Lets the gallery see files that were copied to the phone. */
+              private static void flush(Context app, List<String> scan) {
+                  synchronized (scan) {
+                      if (!scan.isEmpty()) MediaScannerConnection.scanFile(app, scan.toArray(new String[0]), null, null);
+                      scan.clear();
+                  }
+              }
+
+              @Override public IBinder onBind(Intent i) { return null; }
+
+              @Override public int onStartCommand(Intent i, int flags, int id) {
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  nm.createNotificationChannel(new NotificationChannel(CH, "النسخ", NotificationManager.IMPORTANCE_LOW));
+                  startForeground(1, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                  final Engine e = engine;
+                  if (e == null || lock != null) { if (e == null) stopSelf(); return START_NOT_STICKY; }
+                  lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fastcopy:copy");
+                  lock.acquire(12 * 3600 * 1000L);
+                  lastBytes = 0;
+                  lastTime = SystemClock.elapsedRealtime();
+                  ui.postDelayed(tick, 500);
+                  new Thread("copy") {
+                      @Override public void run() {
+                          try { e.run(); flush(getApplicationContext(), toScan); }
+                          finally { ui.post(new Runnable() { public void run() { finish(); } }); }
+                      }
+                  }.start();
+                  return START_NOT_STICKY;
+              }
+
+              private final Runnable tick = new Runnable() {
+                  public void run() {
+                      long now = SystemClock.elapsedRealtime(), b = engine.doneBytes.get();
+                      double s = (b - lastBytes) * 1000.0 / Math.max(1, now - lastTime);
+                      speed = speed == 0 ? s : speed * 0.7 + s * 0.3;
+                      lastBytes = b;
+                      lastTime = now;
+                      getSystemService(NotificationManager.class).notify(1, note());
+                      ui.postDelayed(this, 500);
+                  }
+              };
+
+              private void finish() {
+                  ui.removeCallbacks(tick);
+                  running = false;
+                  if (lock != null && lock.isHeld()) lock.release();
+                  lock = null;
+                  stopForeground(STOP_FOREGROUND_REMOVE);
+                  getSystemService(NotificationManager.class).notify(2, builder()
+                      .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                      .setContentTitle(summary(engine)).setAutoCancel(true).build());
+                  stopSelf();
+              }
+              static String summary(Engine e) {
+                  String t = e.cancelled ? "أُلغي النسخ" : e.fatal != null ? "توقف النسخ" : e.failed.get() > 0 ? "انتهى مع أخطاء" : "اكتمل النسخ";
+                  t += ": نُسخ " + e.copied.get();
+                  if (e.skipped.get() > 0) t += "، تُخطي " + e.skipped.get();
+                  if (e.failed.get() > 0) t += "، فشل " + e.failed.get();
+                  return t;
+              }
+              private Notification.Builder builder() {
+                  return new Notification.Builder(this, CH).setContentIntent(PendingIntent.getActivity(this, 0,
+                      new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+              }
+              private Notification note() {
+                  Engine e = engine;
+                  int p = e == null || e.totalBytes == 0 ? 0 : (int) (e.doneBytes.get() * 100 / e.totalBytes);
+                  return builder().setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true).setOnlyAlertOnce(true)
+                      .setContentTitle("جاري النسخ " + p + "%")
+                      .setContentText(MainActivity.size((long) speed) + "/ث")
+                      .setProgress(100, p, e == null || e.scanning || e.syncing).build();
+              }
+          }
+          END_OF_FILE
+      - name: Engine.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/Engine.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import java.io.*;
+          import java.nio.ByteBuffer;
+          import java.nio.channels.FileChannel;
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+
+          /**
+           * Copy engine. Small files go through several workers at once; big files go one at a time,
+           * reading and writing simultaneously with large buffers.
+           */
+          final class Engine {
+              static final int SKIP = 0, REPLACE = 1, KEEP_BOTH = 2;
+              static final long BIG = 4L << 20;
+              private static final int WORKERS = 4, SMALL_BUF = 1 << 20, BIG_BUF = 8 << 20, BIG_COUNT = 4;
+              private static final String TMP = ".fcpart";
+
+              interface Listener { void copied(Node dst); }
+
+              final AtomicLong doneBytes = new AtomicLong();
+              final AtomicInteger doneFiles = new AtomicInteger(), copied = new AtomicInteger(),
+                  skipped = new AtomicInteger(), failed = new AtomicInteger();
+              volatile long totalBytes;
+              volatile int totalFiles;
+              volatile String current = "";
+              volatile boolean scanning = true, syncing, cancelled;
+              volatile String fatal;
+              final List<String> errors = Collections.synchronizedList(new ArrayList<String>());
+
+              private final List<Node> sources;
+              private final Node dest;
+              private final int mode;
+              private final Listener listener;
+              private final AtomicInteger failStreak = new AtomicInteger();
+              private final List<Task> small = new ArrayList<>(), big = new ArrayList<>();
+              private final ThreadLocal<ByteBuffer> buf = new ThreadLocal<ByteBuffer>() {
+                  @Override protected ByteBuffer initialValue() { return ByteBuffer.allocateDirect(SMALL_BUF); }
+              };
+
+              Engine(List<Node> sources, Node dest, int mode, Listener l) {
+                  this.sources = sources; this.dest = dest; this.mode = mode; this.listener = l;
+              }
+
+              private static final class Task {
+                  final Node src; final DestDir dir;
+                  Task(Node s, DestDir d) { src = s; dir = d; }
+              }
+              private static final class Claim { String name; Node replace; boolean skip; }
+
+              /** A destination folder, created and listed only when first needed. */
+              private final class DestDir {
+                  final DestDir parent; final String want;
+                  Node node;
+                  Map<String, Node> kids;
+                  DestDir(DestDir p, String w, Node n) { parent = p; want = w; node = n; }
+
+                  synchronized Node get() throws IOException {
+                      if (kids != null) return node;
+                      boolean fresh = false;
+                      if (node == null) {
+                          Node[] made = parent.child(want);
+                          node = made[0];
+                          fresh = made[1] == null;
+                      }
+                      Map<String, Node> m = new HashMap<>();
+                      if (!fresh) for (Node n : node.list()) m.put(key(n.name()), n);
+                      kids = m;
+                      return node;
+                  }
+                  /** {folder, folder-if-it-already-existed}. */
+                  synchronized Node[] child(String raw) throws IOException {
+                      Node me = get();
+                      String n = me.clean(raw);
+                      Node ex = kids.get(key(n));
+                      if (ex != null && ex.isDir()) return new Node[]{ex, ex};
+                      if (kids.containsKey(key(n))) n = unique(n);
+                      Node d = me.mkdir(n);
+                      kids.put(key(n), d);
+                      return new Node[]{d, null};
+                  }
+                  synchronized Claim claim(Node src) throws IOException {
+                      Node me = get();
+                      Claim c = new Claim();
+                      c.name = me.clean(src.name());
+                      Node ex = kids.get(key(c.name));
+                      if (kids.containsKey(key(c.name))) {
+                          boolean file = ex != null && !ex.isDir();
+                          if (mode == SKIP && file && ex.size() == src.size()) { c.skip = true; return c; }
+                          if (mode == REPLACE && file) c.replace = ex;
+                          else c.name = unique(c.name);
+                      }
+                      kids.put(key(c.name), null);
+                      return c;
+                  }
+                  synchronized void release(Claim c) {
+                      if (c.replace != null) kids.put(key(c.name), c.replace); else kids.remove(key(c.name));
+                  }
+                  synchronized void dropStale(String tmp) throws IOException {
+                      Node s = kids.remove(key(tmp));
+                      if (s != null && !s.isDir()) s.delete();
+                  }
+                  private String unique(String n) {
+                      int dot = n.lastIndexOf('.');
+                      String a = dot > 0 ? n.substring(0, dot) : n, b = dot > 0 ? n.substring(dot) : "";
+                      for (int i = 1; ; i++) {
+                          String t = a + " (" + i + ")" + b;
+                          if (!kids.containsKey(key(t))) return t;
+                      }
+                  }
+              }
+              private static String key(String n) { return n.toLowerCase(Locale.ROOT); }
+
+              void cancel() { cancelled = true; }
+              private boolean stop() { return cancelled || fatal != null; }
+
+              void run() {
+                  try {
+                      DestDir root = new DestDir(null, null, dest);
+                      root.get();
+                      for (Node s : sources) scan(s, root);
+                      scanning = false;
+                      runSmall();
+                      if (!small.isEmpty() || !big.isEmpty()) {
+                          ByteBuffer[] bufs = null;
+                          for (Task t : big) {
+                              if (stop()) break;
+                              if (bufs == null) {
+                                  bufs = new ByteBuffer[BIG_COUNT];
+                                  for (int i = 0; i < BIG_COUNT; i++) bufs[i] = ByteBuffer.allocateDirect(BIG_BUF);
+                              }
+                              one(t, bufs);
+                          }
+                      }
+                  } catch (Exception e) {
+                      if (fatal == null) fatal = msg(e);
+                  } finally {
+                      scanning = false;
+                  }
+                  syncing = true;
+                  try { new ProcessBuilder("sync").start().waitFor(); } catch (Exception ignored) { }
+                  syncing = false;
+              }
+
+              private void scan(Node s, DestDir into) {
+                  if (stop()) return;
+                  current = s.name();
+                  if (!s.isDir()) {
+                      (s.size() >= BIG ? big : small).add(new Task(s, into));
+                      totalFiles++;
+                      totalBytes += s.size();
+                      return;
+                  }
+                  try {
+                      DestDir d = new DestDir(into, s.name(), null);
+                      List<Node> kids = s.list();
+                      if (kids.isEmpty()) d.get();
+                      for (Node k : kids) scan(k, d);
+                  } catch (Exception e) {
+                      fail(s.name(), e);
+                  }
+              }
+
+              private void runSmall() throws InterruptedException {
+                  ExecutorService ex = Executors.newFixedThreadPool(WORKERS);
+                  final AtomicInteger next = new AtomicInteger();
+                  for (int i = 0; i < WORKERS; i++) ex.execute(new Runnable() {
+                      public void run() {
+                          int n;
+                          while (!stop() && (n = next.getAndIncrement()) < small.size()) one(small.get(n), null);
+                      }
+                  });
+                  ex.shutdown();
+                  ex.awaitTermination(30, TimeUnit.DAYS);
+              }
+
+              private void one(Task t, ByteBuffer[] bufs) {
+                  Node src = t.src, out = null;
+                  Claim c = null;
+                  long[] n = {0};
+                  boolean ok = false;
+                  current = src.name();
+                  try {
+                      c = t.dir.claim(src);
+                      if (c.skip) {
+                          skipped.incrementAndGet();
+                      } else {
+                          boolean tmp = bufs != null || c.replace != null;
+                          if (tmp) t.dir.dropStale(c.name + TMP);
+                          out = t.dir.get().createFile(tmp ? c.name + TMP : c.name);
+                          try (FileInputStream in = src.openRead(); FileOutputStream os = out.openWrite()) {
+                              FileChannel a = in.getChannel(), b = os.getChannel();
+                              long expect = a.size();
+                              if (bufs == null) copySmall(a, b, n); else copyBig(a, b, bufs, n);
+                              if (cancelled) throw new InterruptedIOException("أُلغي");
+                              if (n[0] != expect) throw new IOException("لم يُنسخ الملف كاملًا");
+                              if (bufs != null) b.force(false);
+                          }
+                          Node done = out;
+                          if (c.replace != null) {
+                              c.replace.delete();
+                              c.replace = null;
+                              out = null; // the old file is gone: never delete the new one from here on
+                          }
+                          if (tmp) done = done.rename(c.name);
+                          out = null;
+                          done.setTime(src.time());
+                          copied.incrementAndGet();
+                          listener.copied(done);
+                      }
+                      ok = true;
+                      failStreak.set(0);
+                  } catch (Exception e) {
+                      if (out != null) try { out.delete(); } catch (Exception ignored) { }
+                      if (c != null) t.dir.release(c);
+                      if (!cancelled) {
+                          String extra = src.size() >= (4L << 30) - 1 ? " (إذا كان الفلاش FAT32 فهو لا يقبل ملفًا أكبر من 4 جيجا)" : "";
+                          fail(src.name() + extra, e);
+                          if (noSpace(String.valueOf(e.getMessage()))) fatal = "المساحة امتلأت";
+                          else if (failStreak.incrementAndGet() >= 25) fatal = "توقف النسخ لتكرار الأخطاء، تأكد من توصيل الذاكرة";
+                      }
+                  }
+                  if (ok || !cancelled) {
+                      doneBytes.addAndGet(src.size() - n[0]);
+                      doneFiles.incrementAndGet();
+                  }
+              }
+
+              private void copySmall(FileChannel a, FileChannel b, long[] n) throws IOException {
+                  ByteBuffer x = buf.get();
+                  for (;;) {
+                      if (cancelled) return;
+                      x.clear();
+                      if (a.read(x) < 0) return;
+                      x.flip();
+                      write(b, x, n);
+                  }
+              }
+              private void write(FileChannel b, ByteBuffer x, long[] n) throws IOException {
+                  while (x.hasRemaining()) {
+                      int w = b.write(x);
+                      n[0] += w;
+                      doneBytes.addAndGet(w);
+                  }
+              }
+
+              /** One thread reads ahead while this one writes. */
+              private void copyBig(final FileChannel a, FileChannel b, ByteBuffer[] bufs, long[] n) throws IOException {
+                  final BlockingQueue<ByteBuffer> free = new ArrayBlockingQueue<>(BIG_COUNT),
+                      full = new ArrayBlockingQueue<>(BIG_COUNT + 1);
+                  final ByteBuffer end = ByteBuffer.allocate(0);
+                  final AtomicReference<IOException> err = new AtomicReference<>();
+                  free.addAll(Arrays.asList(bufs));
+                  Thread r = new Thread("reader") {
+                      @Override public void run() {
+                          try {
+                              for (;;) {
+                                  ByteBuffer x = free.take();
+                                  x.clear();
+                                  int k = 0;
+                                  while (x.hasRemaining() && (k = a.read(x)) >= 0) { }
+                                  x.flip();
+                                  if (x.hasRemaining()) full.put(x);
+                                  if (k < 0) break;
+                              }
+                          } catch (IOException e) {
+                              err.set(e);
+                          } catch (InterruptedException e) {
+                              return;
+                          }
+                          full.offer(end);
+                      }
+                  };
+                  r.start();
+                  try {
+                      while (!cancelled) {
+                          ByteBuffer x = full.take();
+                          if (x == end) break;
+                          write(b, x, n);
+                          free.put(x);
+                      }
+                  } catch (InterruptedException e) {
+                      throw new InterruptedIOException("أُلغي");
+                  } finally {
+                      r.interrupt();
+                      boolean again = false;
+                      while (r.isAlive()) try { r.join(); } catch (InterruptedException e) { again = true; }
+                      if (again) Thread.currentThread().interrupt();
+                  }
+                  if (err.get() != null && !cancelled) throw err.get();
+              }
+
+              private void fail(String what, Exception e) {
+                  failed.incrementAndGet();
+                  if (errors.size() < 200) errors.add(what + ": " + msg(e));
+              }
+              private static boolean noSpace(String m) { return m.contains("ENOSPC") || m.contains("No space left"); }
+              private static String msg(Exception e) {
+                  String m = e.getMessage();
+                  if (m == null) return e.getClass().getSimpleName();
+                  if (noSpace(m)) return "لا توجد مساحة كافية";
+                  if (m.contains("EFBIG") || m.contains("File too large")) return "الملف أكبر من المسموح في نظام ملفات الذاكرة";
+                  if (m.contains("EIO") || m.contains("ENODEV") || m.contains("Input/output error") || m.contains("No such device")) return "انقطع الاتصال بالذاكرة";
+                  return m;
+              }
+          }
+          END_OF_FILE
+      - name: FileNode.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/FileNode.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import java.io.*;
+          import java.util.*;
+
+          /** Direct path access: the fastest route. */
+          final class FileNode implements Node {
+              final File f;
+              private final boolean dir;
+              private final long size, time;
+
+              FileNode(File f) {
+                  this.f = f;
+                  dir = f.isDirectory();
+                  size = dir ? 0 : f.length();
+                  time = f.lastModified();
+              }
+              public String id() { return f.getPath(); }
+              public String name() { return f.getName(); }
+              public boolean isDir() { return dir; }
+              public long size() { return size; }
+              public long time() { return time; }
+              public List<Node> list() throws IOException {
+                  File[] a = f.listFiles();
+                  if (a == null) throw new IOException("لا يمكن قراءة المجلد");
+                  List<Node> r = new ArrayList<>(a.length);
+                  for (File x : a) r.add(new FileNode(x));
+                  return r;
+              }
+              public Node mkdir(String n) throws IOException {
+                  File x = new File(f, n);
+                  if (!x.mkdir()) throw new IOException("تعذّر إنشاء المجلد");
+                  return new FileNode(x);
+              }
+              public Node createFile(String n) throws IOException {
+                  File x = new File(f, n);
+                  if (!x.createNewFile()) throw new IOException("الملف موجود مسبقًا");
+                  return new FileNode(x);
+              }
+              public Node rename(String n) throws IOException {
+                  File x = new File(f.getParentFile(), n);
+                  if (x.exists() || !f.renameTo(x)) throw new IOException("تعذّرت إعادة التسمية");
+                  return new FileNode(x);
+              }
+              public void delete() throws IOException {
+                  if (!f.delete() && f.exists()) throw new IOException("تعذّر الحذف");
+              }
+              public void setTime(long t) { if (t > 0) f.setLastModified(t); }
+              public String clean(String n) { return n; }
+              public FileInputStream openRead() throws IOException { return new FileInputStream(f); }
+              public FileOutputStream openWrite() throws IOException { return new FileOutputStream(f); }
+          }
+          END_OF_FILE
+      - name: MainActivity.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/MainActivity.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import android.app.*;
+          import android.content.*;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.*;
+          import android.os.storage.*;
+          import android.provider.*;
+          import android.text.TextUtils;
+          import android.view.*;
+          import android.widget.*;
+          import java.io.File;
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class MainActivity extends Activity {
+              private static final int GREEN = Color.rgb(11, 110, 79), PALE = Color.rgb(226, 241, 235),
+                  INK = Color.rgb(28, 36, 33), GREY = Color.rgb(95, 107, 102);
+              private static final int PICK = 7;
+
+              private static final class Pane {
+                  final List<Node> path = new ArrayList<>();
+                  List<Node> items = new ArrayList<>();
+                  final Map<String, Node> sel = new LinkedHashMap<>();
+                  String error;
+                  int gen;
+                  Node dir() { return path.isEmpty() ? null : path.get(path.size() - 1); }
+              }
+              private final Pane[] panes = {new Pane(), new Pane()};
+              private int side;
+              private final ExecutorService io = Executors.newSingleThreadExecutor();
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private Button[] tabs;
+              private Button go, all, connect, cancel;
+              private TextView where, empty, status;
+              private ListView list;
+              private ProgressBar bar;
+              private LinearLayout browse, progress;
+              private Engine shown;
+
+              // ---------- screen ----------
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout root = col();
+                  root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                  root.setBackgroundColor(Color.WHITE);
+                  root.setFitsSystemWindows(true);
+                  getWindow().setStatusBarColor(Color.WHITE);
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+
+                  LinearLayout t = row();
+                  tabs = new Button[]{button("الجهاز"), button("الذاكرة الخارجية")};
+                  for (int i = 0; i < 2; i++) {
+                      final int s = i;
+                      tabs[i].setOnClickListener(new View.OnClickListener() { public void onClick(View v) { show(s); } });
+                      t.addView(tabs[i], weight());
+                  }
+                  root.addView(t);
+
+                  browse = col();
+                  LinearLayout tools = row();
+                  where = text(14, GREY);
+                  where.setSingleLine(true);
+                  where.setEllipsize(TextUtils.TruncateAt.START);
+                  tools.addView(where, weight());
+                  all = flat("تحديد الكل");
+                  all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { selectAll(); } });
+                  tools.addView(all);
+                  Button nf = flat("مجلد جديد");
+                  nf.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { newFolder(); } });
+                  tools.addView(nf);
+                  browse.addView(tools);
+
+                  list = new ListView(this);
+                  list.setAdapter(adapter);
+                  list.setFastScrollEnabled(true);
+                  list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                      public void onItemClick(AdapterView<?> p, View v, int i, long id) {
+                          Node n = panes[side].items.get(i);
+                          if (n.isDir()) { panes[side].path.add(n); load(side); } else toggle(n);
+                      }
+                  });
+                  browse.addView(list, fill());
+                  empty = text(16, GREY);
+                  empty.setGravity(Gravity.CENTER);
+                  empty.setPadding(dp(24), dp(24), dp(24), dp(12));
+                  browse.addView(empty);
+                  connect = button("");
+                  connect.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
+                  browse.addView(connect, margin());
+                  go = button("");
+                  go.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askCopy(); } });
+                  browse.addView(go, margin());
+                  root.addView(browse, fill());
+
+                  progress = col();
+                  progress.setGravity(Gravity.CENTER);
+                  progress.setPadding(dp(24), dp(24), dp(24), dp(24));
+                  status = text(18, INK);
+                  status.setGravity(Gravity.CENTER);
+                  progress.addView(status);
+                  bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  bar.setMax(1000);
+                  LinearLayout.LayoutParams bp = margin();
+                  bp.height = dp(24);
+                  progress.addView(bar, bp);
+                  cancel = button("إلغاء");
+                  cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                      if (CopyService.running && CopyService.engine != null) { CopyService.engine.cancel(); cancel.setEnabled(false); }
+                  } });
+                  progress.addView(cancel, margin());
+                  root.addView(progress, fill());
+                  setContentView(root);
+
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+              }
+              @Override protected void onResume() {
+                  super.onResume();
+                  refresh(0);
+                  refresh(1);
+                  ui.removeCallbacks(tick);
+                  ui.post(tick);
+                  show(side);
+              }
+              @Override protected void onPause() { super.onPause(); ui.removeCallbacks(tick); }
+              @Override protected void onDestroy() { super.onDestroy(); io.shutdown(); }
+
+              @Override public void onBackPressed() {
+                  Pane p = panes[side];
+                  if (!CopyService.running && p.path.size() > 1) { p.path.remove(p.path.size() - 1); load(side); }
+                  else moveTaskToBack(true);
+              }
+
+              private void show(int s) {
+                  side = s;
+                  for (int i = 0; i < 2; i++) paint(tabs[i], i == s);
+                  render();
+              }
+
+              // ---------- storage ----------
+              private void refresh(int s) {
+                  Pane p = panes[s];
+                  if (p.path.isEmpty()) {
+                      Node r = s == 0 ? phone() : external();
+                      if (r == null) { p.items = new ArrayList<>(); p.error = null; return; }
+                      p.path.add(r);
+                  }
+                  load(s);
+              }
+              private Node phone() {
+                  return Environment.isExternalStorageManager() ? new FileNode(Environment.getExternalStorageDirectory()) : null;
+              }
+              private StorageVolume usb() {
+                  for (StorageVolume v : getSystemService(StorageManager.class).getStorageVolumes())
+                      if (v.isRemovable() && Environment.MEDIA_MOUNTED.equals(v.getState())) return v;
+                  return null;
+              }
+              private Node external() {
+                  StorageVolume v = usb();
+                  if (v == null) return null;
+                  File d = v.getDirectory();
+                  if (d != null && Environment.isExternalStorageManager() && d.canWrite() && d.list() != null) return new FileNode(d);
+                  String uuid = v.getUuid();
+                  for (UriPermission u : getContentResolver().getPersistedUriPermissions()) {
+                      if (!u.isWritePermission() || !DocumentsContract.isTreeUri(u.getUri())) continue;
+                      if (uuid == null || DocumentsContract.getTreeDocumentId(u.getUri()).startsWith(uuid + ":"))
+                          return SafNode.root(getContentResolver(), u.getUri(), "الذاكرة الخارجية");
+                  }
+                  return null;
+              }
+              private void connect() {
+                  try {
+                      if (side == 0) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+                          return;
+                      }
+                      StorageVolume v = usb();
+                      if (v == null) { panes[1].path.clear(); refresh(1); render(); toast("وصّل الفلاش أو الهارد بمنفذ USB-C وانتظر ثواني"); return; }
+                      startActivityForResult(v.createOpenDocumentTreeIntent(), PICK);
+                  } catch (ActivityNotFoundException e) {
+                      toast("الجهاز لا يدعم فتح هذه الشاشة");
+                  }
+              }
+              @Override protected void onActivityResult(int rq, int rs, Intent d) {
+                  if (rq != PICK || rs != RESULT_OK || d == null || d.getData() == null) return;
+                  Uri u = d.getData();
+                  if (!"com.android.externalstorage.documents".equals(u.getAuthority())
+                      || DocumentsContract.getTreeDocumentId(u).startsWith("primary:")
+                      || DocumentsContract.getTreeDocumentId(u).startsWith("home:")) {
+                      toast("اختر الذاكرة الخارجية نفسها، وليس مجلدًا في الجهاز");
+                      return;
+                  }
+                  getContentResolver().takePersistableUriPermission(u,
+                      Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                  panes[1].path.clear();
+                  panes[1].path.add(SafNode.root(getContentResolver(), u, "الذاكرة الخارجية"));
+                  load(1);
+              }
+
+              private void load(final int s) {
+                  final Pane p = panes[s];
+                  final int g = ++p.gen;
+                  final Node d = p.dir();
+                  if (d == null) return;
+                  p.sel.clear();
+                  io.execute(new Runnable() { public void run() {
+                      List<Node> r = new ArrayList<>();
+                      String err = null;
+                      try {
+                          r.addAll(d.list());
+                          Collections.sort(r, new Comparator<Node>() { public int compare(Node a, Node b) {
+                              return a.isDir() != b.isDir() ? (a.isDir() ? -1 : 1) : a.name().compareToIgnoreCase(b.name());
+                          } });
+                      } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+                      final List<Node> fr = r;
+                      final String fe = err;
+                      ui.post(new Runnable() { public void run() {
+                          if (g != p.gen) return;
+                          p.items = fr;
+                          p.error = fe;
+                          if (fe != null && s == 1) { p.path.clear(); Node n = external(); if (n != null && !n.id().equals(d.id())) { p.path.add(n); load(1); return; } }
+                          render();
+                          if (s == side) list.setSelection(0);
+                      } });
+                  } });
+              }
+
+              // ---------- list ----------
+              private final BaseAdapter adapter = new BaseAdapter() {
+                  public int getCount() { return panes[side].items.size(); }
+                  public Object getItem(int i) { return panes[side].items.get(i); }
+                  public long getItemId(int i) { return i; }
+                  public View getView(int i, View v, ViewGroup g) {
+                      if (v == null) {
+                          LinearLayout r = row();
+                          r.setMinimumHeight(dp(60));
+                          r.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                          r.addView(new CheckBox(MainActivity.this), new LinearLayout.LayoutParams(dp(52), dp(52)));
+                          LinearLayout c = col();
+                          TextView n = text(16, INK);
+                          n.setMaxLines(2);
+                          n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                          c.addView(n);
+                          c.addView(text(13, GREY));
+                          r.addView(c, weight());
+                          v = r;
+                      }
+                      final Node n = panes[side].items.get(i);
+                      LinearLayout r = (LinearLayout) v, c = (LinearLayout) r.getChildAt(1);
+                      CheckBox k = (CheckBox) r.getChildAt(0);
+                      k.setChecked(panes[side].sel.containsKey(n.id()));
+                      k.setContentDescription("تحديد " + n.name());
+                      k.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { toggle(n); } });
+                      ((TextView) c.getChildAt(0)).setText((n.isDir() ? "📁 " : "") + n.name());
+                      ((TextView) c.getChildAt(1)).setText(n.isDir() ? "مجلد" : size(n.size()));
+                      return v;
+                  }
+              };
+              private void toggle(Node n) {
+                  Map<String, Node> s = panes[side].sel;
+                  if (s.remove(n.id()) == null) s.put(n.id(), n);
+                  render();
+              }
+              private void selectAll() {
+                  Pane p = panes[side];
+                  boolean clear = p.sel.size() == p.items.size();
+                  p.sel.clear();
+                  if (!clear) for (Node n : p.items) p.sel.put(n.id(), n);
+                  render();
+              }
+              private static String pathOf(Pane p) {
+                  StringBuilder b = new StringBuilder();
+                  for (int i = 1; i < p.path.size(); i++) b.append(i > 1 ? "/" : "").append(p.path.get(i).name());
+                  return b.length() == 0 ? "المجلد الرئيسي" : b.toString();
+              }
+              private void render() {
+                  Pane p = panes[side], o = panes[1 - side];
+                  boolean ready = p.dir() != null;
+                  where.setText(pathOf(p));
+                  all.setText(!p.items.isEmpty() && p.sel.size() == p.items.size() ? "إلغاء التحديد" : "تحديد الكل");
+                  adapter.notifyDataSetChanged();
+                  connect.setVisibility(ready ? View.GONE : View.VISIBLE);
+                  connect.setText(side == 0 ? "السماح بالوصول للملفات" : "فتح الذاكرة الخارجية");
+                  empty.setVisibility(ready && !p.items.isEmpty() ? View.GONE : View.VISIBLE);
+                  empty.setText(ready ? (p.error != null ? p.error : "المجلد فارغ")
+                      : side == 0 ? "فعّل الوصول لجميع الملفات ثم ارجع للتطبيق"
+                      : "وصّل الذاكرة بمنفذ USB-C، ثم افتحها واضغط «استخدام هذا المجلد»");
+                  go.setVisibility(ready ? View.VISIBLE : View.GONE);
+                  go.setEnabled(!p.sel.isEmpty());
+                  go.setAlpha(p.sel.isEmpty() ? 0.5f : 1f);
+                  go.setText(p.sel.isEmpty() ? "حدّد ملفات أو مجلدات للنسخ"
+                      : "نسخ " + p.sel.size() + (side == 0 ? " إلى الذاكرة الخارجية" : " إلى الجهاز") + "\n" + pathOf(o));
+              }
+
+              // ---------- actions ----------
+              private void newFolder() {
+                  final Node d = panes[side].dir();
+                  if (d == null) return;
+                  final int s = side;
+                  final EditText e = new EditText(this);
+                  e.setSingleLine(true);
+                  new AlertDialog.Builder(this).setTitle("اسم المجلد الجديد").setView(e).setNegativeButton("إلغاء", null)
+                      .setPositiveButton("إنشاء", new DialogInterface.OnClickListener() { public void onClick(DialogInterface x, int w) {
+                          final String n = e.getText().toString().trim();
+                          if (n.isEmpty() || n.contains("/") || n.startsWith(".")) { toast("اسم غير صالح"); return; }
+                          io.execute(new Runnable() { public void run() {
+                              String err = null;
+                              try { d.mkdir(d.clean(n)); } catch (Exception ex) { err = String.valueOf(ex.getMessage()); }
+                              final String f = err;
+                              ui.post(new Runnable() { public void run() { if (f != null) toast(f); load(s); } });
+                          } });
+                      } }).show();
+              }
+              private void askCopy() {
+                  final Pane p = panes[side], o = panes[1 - side];
+                  if (p.sel.isEmpty()) return;
+                  if (o.dir() == null) { show(1 - side); toast("افتح هذه الذاكرة أولًا ثم ارجع وانسخ"); return; }
+                  final List<Node> src = new ArrayList<>(p.sel.values());
+                  final Node dst = o.dir();
+                  new AlertDialog.Builder(this).setTitle("إذا كان الملف موجودًا هناك؟")
+                      .setItems(new String[]{"تخطي ما له نفس الاسم والحجم (الأسرع)", "استبدال القديم", "الاحتفاظ بالاثنين"},
+                          new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int which) {
+                              try { CopyService.start(MainActivity.this, src, dst, which); }
+                              catch (RuntimeException e) { toast("تعذّر بدء النسخ: " + e.getMessage()); }
+                              cancel.setEnabled(true);
+                              ui.removeCallbacks(tick);
+                              ui.post(tick);
+                          } })
+                      .setNegativeButton("إلغاء", null).show();
+              }
+
+              // ---------- progress ----------
+              private final Runnable tick = new Runnable() { public void run() {
+                  Engine e = CopyService.engine;
+                  boolean on = CopyService.running && e != null;
+                  browse.setVisibility(on ? View.GONE : View.VISIBLE);
+                  progress.setVisibility(on ? View.VISIBLE : View.GONE);
+                  for (Button b : tabs) b.setEnabled(!on);
+                  if (on) {
+                      shown = e;
+                      long done = e.doneBytes.get(), total = e.totalBytes;
+                      bar.setIndeterminate(e.scanning || e.syncing);
+                      bar.setProgress(total == 0 ? 0 : (int) (done * 1000 / total));
+                      if (e.scanning) status.setText("جاري حصر الملفات: " + e.totalFiles);
+                      else if (e.syncing) status.setText("جاري تثبيت البيانات على الذاكرة\nلا تفصلها الآن");
+                      else {
+                          double sp = CopyService.speed;
+                          long left = sp > 1000 ? (long) ((total - done) / sp) : -1;
+                          status.setText((total == 0 ? 0 : done * 100 / total) + "%   " + size((long) sp) + "/ث\n"
+                              + size(done) + " من " + size(total) + "\n"
+                              + e.doneFiles.get() + " من " + e.totalFiles + " ملف\n"
+                              + (left < 0 ? "" : "المتبقي " + time(left)) + "\n" + e.current);
+                      }
+                  } else if (shown != null) {
+                      Engine d = shown;
+                      shown = null;
+                      refresh(0);
+                      refresh(1);
+                      render();
+                      StringBuilder m = new StringBuilder();
+                      if (d.fatal != null) m.append(d.fatal).append("\n\n");
+                      synchronized (d.errors) { for (int i = 0; i < Math.min(30, d.errors.size()); i++) m.append(d.errors.get(i)).append("\n"); }
+                      if (m.length() == 0) m.append("أخرج الذاكرة من إشعارات النظام قبل فصلها.");
+                      new AlertDialog.Builder(MainActivity.this).setTitle(CopyService.summary(d)).setMessage(m).setPositiveButton("تم", null).show();
+                  }
+                  ui.postDelayed(this, 400);
+              } };
+
+              // ---------- helpers ----------
+              static String size(long b) {
+                  if (b < 1024) return b + " بايت";
+                  double v = b;
+                  String[] u = {"ك.ب", "م.ب", "ج.ب", "ت.ب"};
+                  int i = -1;
+                  while (v >= 1024 && i < 3) { v /= 1024; i++; }
+                  return String.format(Locale.US, v < 10 ? "%.1f %s" : "%.0f %s", v, u[i]);
+              }
+              private static String time(long s) {
+                  return s >= 3600 ? s / 3600 + " س " + s % 3600 / 60 + " د" : s >= 60 ? s / 60 + " د " + s % 60 + " ث" : s + " ث";
+              }
+              private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+              private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+              private LinearLayout col() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+              private LinearLayout row() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setGravity(Gravity.CENTER_VERTICAL);
+                  l.setPadding(dp(12), dp(4), dp(12), dp(4));
+                  return l;
+              }
+              private TextView text(int sp, int color) { TextView t = new TextView(this); t.setTextSize(sp); t.setTextColor(color); return t; }
+              private Button flat(String s) {
+                  Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+                  b.setText(s);
+                  b.setTextColor(GREEN);
+                  return b;
+              }
+              private Button button(String s) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setAllCaps(false);
+                  b.setTextSize(16);
+                  b.setMinHeight(dp(52));
+                  paint(b, true);
+                  return b;
+              }
+              private void paint(Button b, boolean on) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setCornerRadius(dp(12));
+                  g.setColor(on ? GREEN : PALE);
+                  b.setBackground(g);
+                  b.setTextColor(on ? Color.WHITE : GREEN);
+              }
+              private LinearLayout.LayoutParams weight() {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                  p.setMargins(dp(4), dp(4), dp(4), dp(4));
+                  return p;
+              }
+              private LinearLayout.LayoutParams fill() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1); }
+              private LinearLayout.LayoutParams margin() {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  p.setMargins(dp(16), dp(8), dp(16), dp(12));
+                  return p;
+              }
+          }
+          END_OF_FILE
+      - name: Node.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/Node.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import java.io.*;
+          import java.util.List;
+
+          /** A file or folder, on the phone or on the external drive. */
+          interface Node {
+              String id();
+              String name();
+              boolean isDir();
+              long size();
+              long time();
+              List<Node> list() throws IOException;
+              Node mkdir(String name) throws IOException;
+              Node createFile(String name) throws IOException;
+              Node rename(String name) throws IOException;
+              void delete() throws IOException;
+              void setTime(long t);
+              /** The name as this storage will really save it. */
+              String clean(String name);
+              FileInputStream openRead() throws IOException;
+              FileOutputStream openWrite() throws IOException;
+          }
+          END_OF_FILE
+      - name: SafNode.java
+        run: |
+          mkdir -p src/com/jaber/fastcopy
+          cat > src/com/jaber/fastcopy/SafNode.java <<'END_OF_FILE'
+          package com.jaber.fastcopy;
+
+          import android.content.ContentResolver;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.ParcelFileDescriptor;
+          import android.provider.DocumentsContract;
+          import android.provider.DocumentsContract.Document;
+          import java.io.*;
+          import java.util.*;
+
+          /** USB drive through Android's folder permission; reads and writes still use a raw descriptor. */
+          final class SafNode implements Node {
+              private static final String[] COLS = {
+                  Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+                  Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED };
+              private final ContentResolver cr;
+              private final Uri uri;
+              private final String name;
+              private final boolean dir;
+              private final long size, time;
+
+              private SafNode(ContentResolver cr, Uri uri, String name, boolean dir, long size, long time) {
+                  this.cr = cr; this.uri = uri; this.name = name; this.dir = dir; this.size = size; this.time = time;
+              }
+              static SafNode root(ContentResolver cr, Uri tree, String label) {
+                  Uri u = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                  return new SafNode(cr, u, label, true, 0, 0);
+              }
+              public String id() { return uri.toString(); }
+              public String name() { return name; }
+              public boolean isDir() { return dir; }
+              public long size() { return size; }
+              public long time() { return time; }
+              public List<Node> list() throws IOException {
+                  Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(uri, DocumentsContract.getDocumentId(uri));
+                  List<Node> r = new ArrayList<>();
+                  try (Cursor c = cr.query(kids, COLS, null, null, null)) {
+                      if (c == null) throw new IOException("لا يمكن قراءة المجلد");
+                      while (c.moveToNext()) {
+                          r.add(new SafNode(cr, DocumentsContract.buildDocumentUriUsingTree(uri, c.getString(0)),
+                              c.getString(1), Document.MIME_TYPE_DIR.equals(c.getString(2)), c.getLong(3), c.getLong(4)));
+                      }
+                  } catch (RuntimeException e) {
+                      throw new IOException("الذاكرة الخارجية غير متاحة", e);
+                  }
+                  return r;
+              }
+              private Node make(String mime, String n, boolean d) throws IOException {
+                  Uri u = DocumentsContract.createDocument(cr, uri, mime, n);
+                  if (u == null) throw new IOException(d ? "تعذّر إنشاء المجلد" : "تعذّر إنشاء الملف");
+                  return new SafNode(cr, u, n, d, 0, 0);
+              }
+              public Node mkdir(String n) throws IOException { return make(Document.MIME_TYPE_DIR, n, true); }
+              public Node createFile(String n) throws IOException { return make("application/octet-stream", n, false); }
+              public Node rename(String n) throws IOException {
+                  Uri u = DocumentsContract.renameDocument(cr, uri, n);
+                  return new SafNode(cr, u == null ? uri : u, n, dir, size, time);
+              }
+              public void delete() throws IOException {
+                  if (!DocumentsContract.deleteDocument(cr, uri)) throw new IOException("تعذّر الحذف");
+              }
+              public void setTime(long t) { }
+              public String clean(String n) {
+                  StringBuilder b = new StringBuilder(n.length());
+                  for (char c : n.toCharArray())
+                      b.append(c < 0x20 || c == 0x7f || "\"*/:<>?\\|".indexOf(c) >= 0 ? '_' : c);
+                  return b.toString();
+              }
+              private ParcelFileDescriptor open(String mode) throws IOException {
+                  ParcelFileDescriptor p = cr.openFileDescriptor(uri, mode);
+                  if (p == null) throw new IOException("تعذّر فتح الملف");
+                  return p;
+              }
+              public FileInputStream openRead() throws IOException {
+                  return new ParcelFileDescriptor.AutoCloseInputStream(open("r"));
+              }
+              public FileOutputStream openWrite() throws IOException {
+                  return new ParcelFileDescriptor.AutoCloseOutputStream(open("w"));
+              }
+          }
+          END_OF_FILE
+      - name: Build
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$SDK/build-tools/$(ls "$SDK/build-tools" | grep -E '^[0-9.]+$' | sort -V | tail -1)"
+          PLATFORM="$SDK/platforms/$(ls "$SDK/platforms" | grep -E '^android-(3[4-9]|[4-9][0-9])(\.[0-9]+)?$' | sort -V | tail -1)"
+          JAR="$PLATFORM/android.jar"
+          echo "$BT"; echo "$JAR"
+          mkdir -p out/classes out/dex
+          "$BT/aapt2" compile --dir res -o out/res.zip
+          "$BT/aapt2" link -o out/base.apk -I "$JAR" --manifest AndroidManifest.xml --min-sdk-version 30 --target-sdk-version 34 out/res.zip
+          javac -encoding UTF-8 -source 11 -target 11 -cp "$JAR" -d out/classes $(find src -name '*.java')
+          "$BT/d8" --release --min-api 30 --lib "$JAR" --output out/dex $(find out/classes -name '*.class')
+          zip -j out/base.apk out/dex/classes.dex
+          "$BT/zipalign" -f 4 out/base.apk out/aligned.apk
+          keytool -genkeypair -keystore out/key.jks -storepass fastcopy -keypass fastcopy -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FastCopy"
+          "$BT/apksigner" sign --ks out/key.jks --ks-pass pass:fastcopy --out FastCopy.apk out/aligned.apk
+          "$BT/apksigner" verify --verbose FastCopy.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${GITHUB_RUN_NUMBER}" FastCopy.apk --repo "$GITHUB_REPOSITORY" --title "FastCopy ${GITHUB_RUN_NUMBER}" --notes "APK"
