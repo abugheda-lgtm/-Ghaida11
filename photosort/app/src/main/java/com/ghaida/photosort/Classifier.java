@@ -23,25 +23,43 @@ final class Classifier implements AutoCloseable {
             "Skyscraper", "Lighthouse", "Barn", "Dam", "Monument", "Ruins", "Skyline", "Plant", "Flora", "Flower", "Petal", "Branch", "Garden", "Ranch", "Farm", "Road"));
 
     private final FaceDetector faces = FaceDetection.getClient(new FaceDetectorOptions.Builder()
-        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST).setMinFaceSize(0.06f).build());
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL).setMinFaceSize(0.05f).build());
     private final ImageLabeler labeler = ImageLabeling.getClient(new ImageLabelerOptions.Builder().setConfidenceThreshold(0.5f).build());
     private final TextRecognizer reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
 
+    private final Embedder who;
+    Classifier(android.content.Context c) throws Exception { who = new Embedder(c); }
+
     int classify(ContentResolver cr, Photo p) throws Exception {
+        try {
+            float[] ll = new float[2];
+            if (new android.media.ExifInterface(p.path).getLatLong(ll) && (ll[0] != 0 || ll[1] != 0)) { p.lat = ll[0]; p.lon = ll[1]; }
+        } catch (java.io.IOException | RuntimeException ignored) { }
         if (p.path.toLowerCase(Locale.ROOT).contains("screenshot")) return Photo.OTHER;
         Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, p.uri()), (d, info, s) -> {
             int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            if (m > 1024) d.setTargetSize(Math.max(32, info.getSize().getWidth() * 1024 / m), Math.max(32, info.getSize().getHeight() * 1024 / m));
+            if (m > 1600) d.setTargetSize(Math.max(32, info.getSize().getWidth() * 1600 / m), Math.max(32, info.getSize().getHeight() * 1600 / m));
         });
         if (b.getConfig() != Bitmap.Config.ARGB_8888) b = b.copy(Bitmap.Config.ARGB_8888, false);
+        Bitmap full = b;
+        int m = Math.max(b.getWidth(), b.getHeight());
+        if (m > 1024) b = Bitmap.createScaledBitmap(b, Math.max(32, b.getWidth() * 1024 / m), Math.max(32, b.getHeight() * 1024 / m), true);
         int w = b.getWidth(), h = b.getHeight();
         if (w < 32 || h < 32) return Photo.OTHER;
         float area = (float) w * h;
         InputImage im = InputImage.fromBitmap(b, 0);
 
         float face = 0;
-        for (Face f : Tasks.await(faces.process(im))) face = Math.max(face, f.getBoundingBox().width() * (float) f.getBoundingBox().height() / area);
+        List<Photo.Face> found = new ArrayList<>();
+        for (Face f : Tasks.await(faces.process(im))) {
+            Rect r = f.getBoundingBox();
+            face = Math.max(face, r.width() * (float) r.height() / area);
+            byte[] e = who.embed(full, f, full.getWidth() / (float) w);
+            if (e != null) found.add(new Photo.Face(e, r.exactCenterX() / w, r.exactCenterY() / h, r.width() / (float) w));
+        }
+        p.faces = found;
         float doc = 0, person = 0, view = 0;
         StringBuilder names = new StringBuilder();
         for (ImageLabel l : Tasks.await(labeler.process(im))) {
@@ -61,7 +79,8 @@ final class Classifier implements AutoCloseable {
         if (face < 0.12f) for (Text.TextBlock t : Tasks.await(reader.process(im)).getTextBlocks())
             for (Text.Line l : t.getLines()) if (l.getText().trim().length() > 2) chars += l.getText().trim().length();
         int cat = decide(face, person, doc, view, paper, chars);
-        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s cat=%d face=%.3f paper=%.2f chars=%d %s", p.path, cat, face, paper, chars, names));
+        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s cat=%d faces=%d place=%.2f,%.2f face=%.3f paper=%.2f chars=%d %s", p.path, cat, found.size(), p.lat, p.lon, face, paper, chars, names));
+        if (log) for (Photo.Face f : found) Log.i("PhotoSort", "FACE " + p.path + " " + android.util.Base64.encodeToString(f.vec, android.util.Base64.NO_WRAP));
         return cat;
     }
 
@@ -72,5 +91,5 @@ final class Classifier implements AutoCloseable {
         if (view >= 0.6f) return Photo.VIEWS;
         return Photo.OTHER;
     }
-    @Override public void close() { faces.close(); labeler.close(); reader.close(); }
+    @Override public void close() { faces.close(); labeler.close(); reader.close(); who.close(); }
 }

@@ -13,32 +13,49 @@ final class Mover {
     private final File albums, undoDir;
     Mover(File pictures, File undoDir) { albums = pictures; this.undoDir = undoDir; undoDir.mkdirs(); }
 
-    File album(int cat) { return new File(albums, Photo.NAMES[cat]); }
-    boolean sorted(String path) {
-        for (int i = 0; i < Photo.OTHER; i++) if (path.startsWith(album(i).getPath() + "/")) return true;
-        return false;
+    static final class Job {
+        final String path, album; final boolean copy;
+        Job(String p, String a, boolean c) { path = p; album = a; copy = c; }
     }
+    static String safe(String n) {
+        String s = n.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]", " ").trim();
+        while (s.startsWith(".")) s = s.substring(1);
+        return s.length() > 60 ? s.substring(0, 60).trim() : s;
+    }
+    /** Paths of copies made by this app, so they are not listed twice, and folders it filled. */
+    private Set<String> lines(String f) {
+        try { return new HashSet<>(Files.readAllLines(new File(undoDir.getParentFile(), f).toPath(), StandardCharsets.UTF_8)); }
+        catch (IOException e) { return new HashSet<>(); }
+    }
+    private void note(String f, String line) throws IOException {
+        try (FileOutputStream o = new FileOutputStream(new File(undoDir.getParentFile(), f), true)) { o.write((line + "\n").getBytes(StandardCharsets.UTF_8)); }
+    }
+    Set<String> copies() { return lines("copies.txt"); }
+    Set<String> folders() { return lines("folders.txt"); }
     /** WhatsApp and other apps lose a photo that is moved out of their own folder, so those are copied. */
     static boolean appOwned(String path) { return path.contains("/Android/") || path.contains("/WhatsApp"); }
 
-    Result run(List<Photo> list, boolean copyAll, Progress pr) throws IOException {
+    Result run(List<Job> list, Progress pr) throws IOException {
         Result r = new Result();
         int n = 0;
         File log = new File(undoDir, System.currentTimeMillis() + ".txt");
+        Set<String> known = folders();
         try (FileOutputStream out = new FileOutputStream(log)) {
-            for (Photo p : list) {
+            for (Job p : list) {
                 pr.at(n++);
-                if (p.cat < 0 || p.cat >= Photo.OTHER) continue;
-                File from = new File(p.path), dir = album(p.cat);
-                boolean copy = copyAll || appOwned(p.path);
+                File from = new File(p.path), dir = new File(albums, safe(p.album));
+                boolean copy = p.copy;
+                if (dir.equals(from.getParentFile())) { r.skipped++; continue; }
                 try {
                     dir.mkdirs();
+                    if (known.add(dir.getPath())) note("folders.txt", dir.getPath());
                     File to = new File(dir, from.getName());
                     if (copy && to.exists() && to.length() == from.length()) { r.skipped++; continue; }
                     to = free(to);
                     out.write(((copy ? "C" : "M") + "\t" + from + "\t" + to + "\t" + from.length() + "\n").getBytes(StandardCharsets.UTF_8));
                     out.getFD().sync();
                     if (copy) {
+                        note("copies.txt", to.getPath());
                         try { Files.copy(from.toPath(), to.toPath(), StandardCopyOption.COPY_ATTRIBUTES); }
                         catch (IOException e) { to.delete(); throw e; }
                         r.copied++;
@@ -85,7 +102,7 @@ final class Mover {
             else { from.getParentFile().mkdirs(); ok = !from.exists() && to.renameTo(from); }
             if (ok) { r.moved++; r.changed.add(from.getPath()); r.changed.add(to.getPath()); } else r.failed++;
         }
-        for (int i = 0; i < Photo.OTHER; i++) album(i).delete(); // only succeeds when empty
+        for (String d : folders()) new File(d).delete(); // only succeeds when empty
         if (r.failed == 0) log.delete();
         else log.renameTo(new File(undoDir, "0-" + log.getName()));
         return r;

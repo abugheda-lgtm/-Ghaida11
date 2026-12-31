@@ -16,6 +16,12 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
+      - name: Models and place names
+        run: |
+          mkdir -p app/src/main/assets && cd app/src/main/assets
+          curl -fsSL -o face.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec_int8.onnx
+          ls -l face.onnx; sha256sum face.onnx
+          python3 "$GITHUB_WORKSPACE/photosort/places.py"
       - name: Build
         run: |
           gradle --no-daemon -q assembleDebug -Pabi=x86_64 && cp app/build/outputs/apk/debug/app-debug.apk test/emulator.apk
@@ -29,7 +35,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         working-directory: photosort/test
         run: |
-          sudo apt-get install -yq fonts-noto-core >/dev/null
+          sudo apt-get install -yq fonts-noto-core imagemagick >/dev/null
           pip install -q pillow scikit-image scikit-learn pooch
           python3 images.py; ls imgs | wc -l
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,10 +54,9 @@ jobs:
       - name: Sheet
         if: github.ref != 'refs/heads/main'
         working-directory: photosort/test
-        run: python3 sheet.py
-      - uses: actions/upload-artifact@v4
-        if: always() && github.ref != 'refs/heads/main'
-        with: { name: shots, path: photosort/test/shots, retention-days: 1 }
+        run: |
+          python3 sheet.py
+          for f in shots/*; do case "$f" in *.txt) ;; *) echo "@@IMG $f"; convert "$f" -resize '1900x1100>' -quality 60 jpg:- | base64 -w 4000; echo "@@END";; esac; done
       - name: Release
         if: github.ref == 'refs/heads/main'
         env:

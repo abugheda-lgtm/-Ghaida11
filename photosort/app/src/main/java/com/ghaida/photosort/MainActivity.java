@@ -33,7 +33,13 @@ public class MainActivity extends Activity {
     private Mover mover;
     private volatile boolean stop;
     private boolean busy;
-    private int cat;
+    private int mode;
+    private String group;
+    private final Map<String, List<Photo>> groups = new LinkedHashMap<>();
+    private final Set<Photo> excluded = new HashSet<>();
+    private boolean cameraOnly;
+    private static final String[] MODES = {"النوع", "الأشخاص", "الأماكن", "التاريخ"},
+        REST = {"أخرى", "بدون شخص", "بدون موقع", "بدون تاريخ"};
     private List<Photo> photos = new ArrayList<>();
     private List<Photo> shown = new ArrayList<>();
     private final Set<Photo> picked = new HashSet<>();
@@ -42,6 +48,9 @@ public class MainActivity extends Activity {
     private Button allow, camera, everything, undo, main;
     private final Button[] tabs = new Button[4];
     private TextView intro, status, none;
+    private LinearLayout chips, person;
+    private HorizontalScrollView scroller;
+    private ImageView avatar;
     private ProgressBar bar;
     private GridView grid;
 
@@ -67,8 +76,8 @@ public class MainActivity extends Activity {
         intro.setPadding(dp(20), 0, dp(20), dp(16));
         home.addView(intro);
         allow = add(home, "السماح بالوصول للصور", true, v -> askAccess());
-        camera = add(home, "فرز صور الكاميرا", true, v -> scan(true));
-        everything = add(home, "فرز كل صور الجوال", false, v -> scan(false));
+        camera = add(home, "فرز صور الكاميرا", true, v -> ask(true));
+        everything = add(home, "فرز كل صور الجوال", false, v -> ask(false));
         undo = add(home, "التراجع عن آخر فرز", false, v -> confirmUndo());
         root.addView(home);
 
@@ -88,14 +97,32 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             final int c = i;
             tabs[i] = button("", false);
-            tabs[i].setTextSize(13);
+            tabs[i].setTextSize(14);
             tabs[i].setPadding(dp(2), dp(4), dp(2), dp(4));
-            tabs[i].setOnClickListener(v -> { cat = c; picked.clear(); show(); grid.setSelection(0); });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
+            tabs[i].setText(MODES[i]);
+            tabs[i].setOnClickListener(v -> { mode = c; group = null; picked.clear(); excluded.clear(); regroup(); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
             p.setMargins(dp(3), dp(3), dp(3), dp(3));
             row.addView(tabs[i], p);
         }
         result.addView(row);
+        chips = new LinearLayout(this);
+        chips.setPadding(dp(8), 0, dp(8), 0);
+        scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.addView(chips);
+        result.addView(scroller);
+        person = new LinearLayout(this);
+        person.setGravity(Gravity.CENTER_VERTICAL);
+        person.setPadding(dp(16), dp(4), dp(8), 0);
+        avatar = new ImageView(this);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        person.addView(avatar, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        Button name = button("تسمية هذا الشخص", false);
+        name.setOnClickListener(v -> rename());
+        LinearLayout.LayoutParams np = margin();
+        person.addView(name, np);
+        result.addView(person);
         none = text(16, GREY);
         none.setGravity(Gravity.CENTER);
         none.setPadding(dp(20), dp(8), dp(20), dp(8));
@@ -130,7 +157,7 @@ public class MainActivity extends Activity {
     }
     private void refreshHome() {
         boolean ok = Environment.isExternalStorageManager();
-        intro.setText(ok ? "يتعرّف على صورك داخل الجوال وبدون إنترنت، ثم يعرض لك النتيجة لتراجعها قبل نقل أي صورة."
+        intro.setText(ok ? "يتعرّف على صورك داخل الجوال وبدون إنترنت، ثم يعرضها لك حسب النوع والأشخاص والأماكن والتاريخ. لا تُنقل أي صورة قبل موافقتك.\n\nأسماء الأماكن من GeoNames"
             : "فعّل الوصول لجميع الملفات ثم ارجع للتطبيق.");
         allow.setVisibility(ok ? View.GONE : View.VISIBLE);
         camera.setVisibility(ok ? View.VISIBLE : View.GONE);
@@ -143,9 +170,18 @@ public class MainActivity extends Activity {
     }
 
     // ---------- recognition ----------
+    private void ask(boolean only) {
+        cameraOnly = only;
+        // without this Android hides where a photo was taken
+        if (checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED) scan(only);
+        else requestPermissions(new String[]{"android.permission.ACCESS_MEDIA_LOCATION",
+            Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"}, 5);
+    }
+    @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) { if (rq == 5 && !busy) scan(cameraOnly); }
     private List<Photo> query(boolean cameraOnly) {
         List<Photo> r = new ArrayList<>();
-        String[] cols = {"_id", "_data", "_size", "date_modified"};
+        Set<String> copies = mover.copies(), folders = mover.folders();
+        String[] cols = {"_id", "_data", "_size", "date_modified", "datetaken"};
         try (Cursor c = getContentResolver().query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cols, null, null, "date_added DESC")) {
             while (c != null && c.moveToNext()) {
                 Photo p = new Photo();
@@ -153,31 +189,65 @@ public class MainActivity extends Activity {
                 p.path = c.getString(1);
                 p.size = c.getLong(2);
                 p.modified = c.getLong(3);
-                if (p.path == null || mover.sorted(p.path) || (cameraOnly && !p.path.contains("/DCIM/Camera/"))) continue;
+                p.taken = c.getLong(4) > 0 ? c.getLong(4) : p.modified * 1000;
+                if (p.path == null || copies.contains(p.path)) continue;
+                if (cameraOnly && !p.path.contains("/DCIM/Camera/") && !folders.contains(new File(p.path).getParent())) continue;
                 r.add(p);
             }
         }
         return r;
     }
-    private File memory() { return new File(getFilesDir(), "seen.txt"); }
-    private Map<String, Integer> remembered() {
-        Map<String, Integer> m = new HashMap<>();
-        try {
-            for (String l : Files.readAllLines(memory().toPath())) {
-                int i = l.lastIndexOf(' ');
-                if (i > 0) m.put(l.substring(0, i), Integer.parseInt(l.substring(i + 1)));
-            }
-        } catch (IOException | RuntimeException ignored) { }
+    private File memory() { return new File(getFilesDir(), "seen2.txt"); }
+    private Map<String, String[]> remembered() {
+        Map<String, String[]> m = new HashMap<>();
+        try (BufferedReader r = Files.newBufferedReader(memory().toPath())) {
+            for (String l; (l = r.readLine()) != null; ) { String[] s = l.split("\t"); if (s.length >= 4) m.put(s[0], s); }
+        } catch (IOException ignored) { }
         return m;
     }
     private void remember(Collection<Photo> ps) {
         StringBuilder b = new StringBuilder();
-        for (Photo p : ps) b.append(p.key()).append(' ').append(p.cat).append('\n');
+        for (Photo p : ps) b.append(p.save());
         synchronized (this) {
             try (FileOutputStream o = new FileOutputStream(memory(), true)) { o.write(b.toString().getBytes(StandardCharsets.UTF_8)); }
             catch (IOException ignored) { }
         }
     }
+    private File namesFile() { return new File(getFilesDir(), "names.txt"); }
+    /** Named people with the average of their faces, so they are recognised in later scans. */
+    private List<People.Group> knownPeople() {
+        List<People.Group> r = new ArrayList<>();
+        try {
+            for (String l : Files.readAllLines(namesFile().toPath(), StandardCharsets.UTF_8)) {
+                String[] s = l.split("\t");
+                float[] v = People.unit(Base64.decode(s[1], 0));
+                People.Group g = new People.Group(v.length);
+                g.name = s[0];
+                g.add(v);
+                r.add(g);
+            }
+        } catch (IOException | RuntimeException ignored) { }
+        return r;
+    }
+    private void groupPeople(List<Photo> all) {
+        List<Photo.Face> fs = new ArrayList<>();
+        for (Photo p : all) for (Photo.Face f : p.faces) { f.group = f.force == null || f.force.equals("-") ? null : f.force; if (f.force == null) fs.add(f); }
+        float[][] v = new float[fs.size()][];
+        for (int i = 0; i < v.length; i++) v[i] = People.unit(fs.get(i).vec);
+        List<People.Group> g = new ArrayList<>();
+        int[] at = People.cluster(v, knownPeople(), g);
+        int[] n = new int[g.size()];
+        for (int a : at) n[a]++;
+        Integer[] order = new Integer[n.length];
+        for (int i = 0; i < n.length; i++) order[i] = i;
+        Arrays.sort(order, (x, y) -> n[y] - n[x]);
+        String[] names = new String[n.length];
+        int k = 0;
+        for (int i : order) names[i] = g.get(i).name != null ? g.get(i).name : n[i] >= 3 ? UNNAMED + ++k : null;
+        for (int i = 0; i < at.length; i++) fs.get(i).group = names[at[i]];
+    }
+    private static final String UNNAMED = "شخص ";
+    private static boolean unnamed(String g) { return g.matches(UNNAMED + "\\d+"); }
     private void begin(String s) {
         busy = true;
         stop = false;
@@ -189,12 +259,16 @@ public class MainActivity extends Activity {
         begin("جاري البحث عن الصور");
         bg.execute(() -> {
             final List<Photo> all = query(cameraOnly), todo = new ArrayList<>();
-            Map<String, Integer> old = remembered();
-            for (Photo p : all) { Integer c = old.get(p.key()); if (c != null) p.cat = c; else todo.add(p); }
+            Map<String, String[]> old = remembered();
+            for (Photo p : all) {
+                String[] c = old.get(p.key());
+                try { if (c != null) p.load(c); } catch (RuntimeException e) { p.cat = -1; }
+                if (p.cat < 0) todo.add(p);
+            }
             final AtomicInteger next = new AtomicInteger(), done = new AtomicInteger();
             final long t0 = SystemClock.elapsedRealtime();
             String err = null;
-            if (!todo.isEmpty()) try (Classifier ai = new Classifier()) {
+            if (!todo.isEmpty()) try (Classifier ai = new Classifier(this)) {
                 ExecutorService ex = Executors.newFixedThreadPool(WORKERS);
                 for (int w = 0; w < WORKERS; w++) ex.execute(() -> {
                     int i;
@@ -216,43 +290,194 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception e) { err = String.valueOf(e.getMessage()); }
             final String fe = err;
+            ui.post(() -> { bar.setIndeterminate(true); status.setText("جاري تجميع الأشخاص والأماكن"); });
+            groupPeople(all);
+            try (InputStream in = getAssets().open("places.tsv")) {
+                Places pl = new Places(in);
+                for (Photo p : all) p.place = pl.name(p.lat, p.lon);
+            } catch (IOException ignored) { }
+            if (Classifier.log) for (Photo p : all) { StringBuilder g = new StringBuilder(); for (Photo.Face f : p.faces) g.append(f.group).append(','); Log.i("PhotoSort", "GROUP " + p.path + " place=" + p.place + " who=" + g); }
             ui.post(() -> {
                 busy = false;
                 photos = new ArrayList<>();
                 for (Photo p : all) if (p.cat >= 0) photos.add(p);
                 picked.clear();
-                cat = 0;
+                excluded.clear();
+                mode = 0;
+                group = null;
                 if (Classifier.log) Log.i("PhotoSort", "DONE " + photos.size() + " in " + (SystemClock.elapsedRealtime() - t0) + "ms");
                 if (fe != null) toast("تعذّر إكمال التعرّف: " + fe);
                 if (photos.isEmpty()) { toast(all.isEmpty() ? "لا توجد صور جديدة للفرز" : "توقف قبل التعرّف على أي صورة"); page(home); }
-                else { show(); page(result); }
+                else { regroup(); page(result); }
             });
         });
     }
     private void progress(int d, int total) { bar.setIndeterminate(false); bar.setMax(total); bar.setProgress(d); }
 
     // ---------- review ----------
+    /** Every group this photo belongs to in the current view, main one first. */
+    private List<String> groupsOf(Photo p) {
+        List<String> r = new ArrayList<>();
+        if (!excluded.contains(p)) {
+            if (mode == 0 && p.cat < Photo.OTHER) r.add(Photo.NAMES[p.cat]);
+            if (mode == 1) {
+                List<Photo.Face> f = new ArrayList<>(p.faces);
+                Collections.sort(f, (x, y) -> Float.compare(y.w, x.w));
+                for (Photo.Face x : f) if (x.group != null && !r.contains(x.group)) r.add(x.group);
+            }
+            if (mode == 2 && p.place != null) r.add(p.place);
+            if (mode == 3) r.add(new java.text.SimpleDateFormat("yyyy-MM", Locale.US).format(new Date(p.taken)));
+        }
+        return r;
+    }
+    private void regroup() {
+        groups.clear();
+        Map<String, List<Photo>> m = new HashMap<>();
+        List<Photo> rest = new ArrayList<>();
+        for (Photo p : photos) {
+            List<String> g = groupsOf(p);
+            if (g.isEmpty()) rest.add(p);
+            for (String x : g) m.computeIfAbsent(x, k -> new ArrayList<>()).add(p);
+        }
+        List<String> names = new ArrayList<>(m.keySet());
+        if (mode == 0) names = new ArrayList<>(Arrays.asList(Photo.NAMES).subList(0, 3));
+        else if (mode == 3) Collections.sort(names, Collections.reverseOrder());
+        else Collections.sort(names, (a, b) -> {
+            boolean x = unnamed(a), y = unnamed(b);
+            return x != y ? (x ? 1 : -1) : m.get(b).size() - m.get(a).size();
+        });
+        for (String n : names) groups.put(n, m.getOrDefault(n, new ArrayList<>()));
+        if (!rest.isEmpty() || mode == 0) groups.put(REST[mode], rest);
+        if (!groups.containsKey(group)) group = groups.keySet().iterator().next();
+        chips.removeAllViews();
+        for (Map.Entry<String, List<Photo>> e : groups.entrySet()) {
+            Button b = button(e.getKey() + "  " + e.getValue().size(), false);
+            b.setTextSize(14);
+            b.setTag(e.getKey());
+            b.setPadding(dp(14), 0, dp(14), 0);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setOnClickListener(v -> { group = e.getKey(); picked.clear(); show(); grid.setSelection(0); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(48));
+            p.setMargins(dp(3), dp(3), dp(3), dp(3));
+            chips.addView(b, p);
+        }
+        show();
+        grid.setSelection(0);
+    }
+    private boolean rest() { return REST[mode].equals(group); }
     private void show() {
-        int[] n = new int[4];
-        shown = new ArrayList<>();
-        for (Photo p : photos) { n[p.cat]++; if (p.cat == cat) shown.add(p); }
-        for (int i = 0; i < 4; i++) { tabs[i].setText(Photo.NAMES[i] + "\n" + n[i]); paint(tabs[i], i == cat); }
+        shown = groups.get(group);
+        for (int i = 0; i < 4; i++) paint(tabs[i], i == mode);
+        for (int i = 0; i < chips.getChildCount(); i++) paint((Button) chips.getChildAt(i), group.equals(chips.getChildAt(i).getTag()));
+        person.setVisibility(mode == 1 && !rest() ? View.VISIBLE : View.GONE);
+        if (mode == 1 && !rest()) showFace();
         none.setText(shown.isEmpty() ? "لا توجد صور في هذا القسم"
-            : cat == Photo.OTHER ? "هذه الصور تبقى في مكانها. اضغط صورة لنقلها لقسم آخر"
-            : "اضغط على أي صورة في غير مكانها لتغيير قسمها");
-        int go = n[0] + n[1] + n[2];
-        main.setText(picked.isEmpty() ? "تنفيذ الفرز (" + go + ")" : "تغيير قسم " + picked.size());
+            : rest() ? "هذه الصور تبقى في مكانها"
+            : mode == 1 ? "يُنشأ ألبوم لمن سمّيته فقط. إذا تكرر الشخص، أعطه نفس الاسم"
+            : "اضغط على أي صورة في غير مكانها لتعديلها");
+        int go = jobs(false).size();
+        main.setText(!picked.isEmpty() ? "تعديل المحدد (" + picked.size() + ")"
+            : go > 0 ? "تنفيذ الفرز حسب " + MODES[mode] + " (" + go + ")" : mode == 1 ? "سمِّ شخصًا أولًا" : "لا يوجد ما يُنقل");
         main.setEnabled(!picked.isEmpty() || go > 0);
         main.setAlpha(main.isEnabled() ? 1f : 0.5f);
         adapter.notifyDataSetChanged();
     }
-    private void recategorize() {
-        new AlertDialog.Builder(this).setTitle("انقل المحدد إلى").setItems(Photo.NAMES, (d, w) -> {
-            for (Photo p : picked) p.cat = w;
-            remember(picked);
-            picked.clear();
-            show();
+    private void showFace() {
+        Photo best = null;
+        Photo.Face face = null;
+        for (Photo p : shown) for (Photo.Face f : p.faces) if (group.equals(f.group) && (face == null || f.w > face.w)) { face = f; best = p; }
+        avatar.setImageDrawable(null);
+        if (best == null) return;
+        final Photo p = best;
+        final Photo.Face f = face;
+        final String g = group;
+        thumbs.execute(() -> {
+            try {
+                Bitmap b = getContentResolver().loadThumbnail(p.uri(), new Size(1024, 1024), null);
+                int s = Math.max(8, Math.min(Math.min(b.getWidth(), b.getHeight()), Math.round(f.w * b.getWidth() * 1.5f)));
+                int x = Math.max(0, Math.min(b.getWidth() - s, Math.round(f.x * b.getWidth() - s / 2f))), y = Math.max(0, Math.min(b.getHeight() - s, Math.round(f.y * b.getHeight() - s / 2f)));
+                Bitmap c = Bitmap.createBitmap(b, x, y, s, s);
+                ui.post(() -> { if (g.equals(group)) avatar.setImageBitmap(c); });
+            } catch (IOException | RuntimeException ignored) { }
+        });
+    }
+    private void rename() {
+        final String old = group;
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint("الاسم");
+        if (!unnamed(old)) e.setText(old);
+        new AlertDialog.Builder(this).setTitle("من هذا الشخص؟").setView(e).setNegativeButton("إلغاء", null).setPositiveButton("حفظ", (d, w) -> {
+            String n = Mover.safe(e.getText().toString().replace('|', ' ').replace('\t', ' '));
+            if (n.isEmpty() || n.equals("-") || unnamed(n) || Arrays.asList(REST).contains(n)) { toast("اكتب اسمًا آخر"); return; }
+            Set<Photo> ch = new HashSet<>();
+            for (Photo p : photos) for (Photo.Face f : p.faces) if (old.equals(f.group)) { f.group = n; if (old.equals(f.force)) { f.force = n; ch.add(p); } }
+            remember(ch);
+            saveNames();
+            group = n;
+            regroup();
         }).show();
+    }
+    private void saveNames() {
+        Map<String, People.Group> m = new LinkedHashMap<>();
+        for (Photo p : photos) for (Photo.Face f : p.faces) if (f.group != null && !unnamed(f.group))
+            m.computeIfAbsent(f.group, k -> new People.Group(f.vec.length)).add(People.unit(f.vec));
+        for (People.Group g : knownPeople()) if (!m.containsKey(g.name)) m.put(g.name, g);
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, People.Group> x : m.entrySet()) {
+            float[] u = x.getValue().unit();
+            byte[] v = new byte[u.length];
+            for (int i = 0; i < u.length; i++) v[i] = (byte) Math.max(-127, Math.min(127, Math.round(u[i] * 254)));
+            b.append(x.getKey()).append('\t').append(Base64.encodeToString(v, Base64.NO_WRAP)).append('\n');
+        }
+        try { Files.write(namesFile().toPath(), b.toString().getBytes(StandardCharsets.UTF_8)); } catch (IOException e) { toast("تعذّر حفظ الأسماء"); }
+    }
+    private void recategorize() {
+        if (mode >= 2) {
+            if (rest()) excluded.removeAll(picked); else excluded.addAll(picked);
+            picked.clear();
+            regroup();
+            return;
+        }
+        final List<String> to = new ArrayList<>();
+        if (mode == 0) to.addAll(Arrays.asList(Photo.NAMES));
+        else {
+            for (String g : groups.keySet()) if (!g.equals(group) && !unnamed(g) && !g.equals(REST[1])) to.add(g);
+            if (!rest()) to.add("ليس هذا الشخص");
+        }
+        if (to.isEmpty()) { toast("سمِّ شخصًا أولًا"); return; }
+        final String from = group;
+        new AlertDialog.Builder(this).setTitle("انقل المحدد إلى").setItems(to.toArray(new String[0]), (d, w) -> {
+            for (Photo p : picked) {
+                if (mode == 0) { p.cat = w; continue; }
+                String n = to.get(w).equals("ليس هذا الشخص") ? "-" : to.get(w);
+                Photo.Face t = null;
+                for (Photo.Face f : p.faces) if (from.equals(f.group) || (from.equals(REST[1]) && (t == null || f.w > t.w))) t = f;
+                if (t == null) { toast("لا يوجد وجه واضح في الصورة"); continue; }
+                t.force = n;
+                t.group = n.equals("-") ? null : n;
+            }
+            remember(picked);
+            if (mode == 1) saveNames();
+            picked.clear();
+            regroup();
+        }).show();
+    }
+    /** What a run would do. When moving, a photo of several people goes to the nearest face. */
+    private List<Mover.Job> jobs(boolean copy) {
+        List<Mover.Job> r = new ArrayList<>();
+        Set<String> mine = mover.folders();
+        for (Photo p : photos) {
+            boolean c = copy || Mover.appOwned(p.path);
+            for (String g : groupsOf(p)) {
+                if (mode == 1 && unnamed(g)) continue;
+                if (g.equals(new File(p.path).getParentFile().getName()) && mine.contains(new File(p.path).getParent())) { if (c) continue; else break; }
+                r.add(new Mover.Job(p.path, g, c));
+                if (!c) break;
+            }
+        }
+        return r;
     }
     private void preview(Photo p) {
         ImageView v = new ImageView(this);
@@ -308,9 +533,10 @@ public class MainActivity extends Activity {
     // ---------- albums ----------
     private void confirmRun() {
         int own = 0;
-        for (Photo p : photos) if (p.cat < Photo.OTHER && Mover.appOwned(p.path)) own++;
+        for (Mover.Job j : jobs(false)) if (j.copy) own++;
         String m = "تروح كل صورة لألبومها داخل مجلد Pictures، وتقدر تتراجع بعدها.\n\n"
-            + "نقل: ما ياخذ مساحة إضافية، والصورة تطلع من مكانها الحالي.\nنسخ: الأصل يبقى مكانه وتاخذ الصور مساحة مضاعفة."
+            + "نقل: ما ياخذ مساحة إضافية، والصورة تطلع من مكانها الحالي." + (mode == 1 ? " الصورة الجماعية تروح لصاحب أقرب وجه." : "") + "\nنسخ: الأصل يبقى مكانه وتاخذ الصور مساحة إضافية." + (mode == 1 ? " الصورة الجماعية تُنسخ لكل شخص فيها." : "")
+            
             + (own > 0 ? "\n\n" + own + " صورة من واتساب أو تطبيقات أخرى تُنسخ دائمًا حتى ما تختفي من المحادثات." : "");
         new AlertDialog.Builder(this).setTitle("تنفيذ الفرز").setMessage(m)
             .setPositiveButton("نقل", (d, w) -> apply(false)).setNegativeButton("نسخ", (d, w) -> apply(true))
@@ -318,16 +544,16 @@ public class MainActivity extends Activity {
     }
     private void confirmUndo() {
         new AlertDialog.Builder(this).setTitle("التراجع عن آخر فرز؟").setMessage("ترجع الصور المنقولة لمكانها، وتُحذف النسخ التي أنشأها التطبيق.")
-            .setPositiveButton("تراجع", (d, w) -> files(null, false)).setNegativeButton("إلغاء", null).show();
+            .setPositiveButton("تراجع", (d, w) -> files(null)).setNegativeButton("إلغاء", null).show();
     }
-    private void apply(boolean copy) { files(photos, copy); }
-    private void files(List<Photo> list, boolean copy) {
+    private void apply(boolean copy) { files(jobs(copy)); }
+    private void files(List<Mover.Job> list) {
         begin(list == null ? "جاري التراجع" : "جاري الفرز");
         bg.execute(() -> {
             Mover.Result r = null;
             try {
                 Mover.Progress pr = n -> { if (n % 10 == 0) ui.post(() -> status.setText((list == null ? "جاري التراجع: " : "جاري الفرز: ") + n)); };
-                r = list == null ? mover.undo(pr) : mover.run(list, copy, pr);
+                r = list == null ? mover.undo(pr) : mover.run(list, pr);
                 for (int i = 0; i < r.changed.size(); i += 200)
                     MediaScannerConnection.scanFile(this, r.changed.subList(i, Math.min(r.changed.size(), i + 200)).toArray(new String[0]), null, null);
             } catch (IOException | RuntimeException e) { if (Classifier.log) Log.w("PhotoSort", e); }

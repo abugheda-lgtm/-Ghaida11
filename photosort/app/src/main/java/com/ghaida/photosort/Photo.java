@@ -1,14 +1,48 @@
 package com.ghaida.photosort;
 
+import android.util.Base64;
+import java.util.*;
+
 final class Photo {
     static final int PEOPLE = 0, DOCS = 1, VIEWS = 2, OTHER = 3;
     static final String[] NAMES = {"صور شخصية", "وثائق", "مناظر", "أخرى"};
-    long id, size, modified;
+
+    static final class Face {
+        final byte[] vec;           // unit vector * 127
+        final float x, y, w;        // centre and width, as shares of the picture
+        String force;               // a name the person chose, "-" for nobody
+        String group;               // result of grouping
+        Face(byte[] v, float x, float y, float w) { vec = v; this.x = x; this.y = y; this.w = w; }
+    }
+    long id, size, modified, taken;
     String path;
     volatile int cat = -1;
+    double lat = Double.NaN, lon = Double.NaN;
+    volatile List<Face> faces = new ArrayList<>();
+    String place;
 
     String key() { return id + ":" + size + ":" + modified; }
     android.net.Uri uri() {
         return android.content.ContentUris.withAppendedId(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+    }
+    /** One line that keeps everything learnt about the photo. */
+    String save() {
+        StringBuilder b = new StringBuilder(key()).append('\t').append(cat).append('\t').append(lat).append('\t').append(lon);
+        for (Face f : faces) b.append('\t').append(Base64.encodeToString(f.vec, Base64.NO_WRAP)).append('|').append(f.x).append('|').append(f.y)
+            .append('|').append(f.w).append('|').append(f.force == null ? "" : f.force);
+        return b.append('\n').toString();
+    }
+    void load(String[] s) {
+        List<Face> l = new ArrayList<>();
+        for (int i = 4; i < s.length; i++) {
+            String[] a = s[i].split("\\|", -1);
+            Face f = new Face(Base64.decode(a[0], 0), Float.parseFloat(a[1]), Float.parseFloat(a[2]), Float.parseFloat(a[3]));
+            if (!a[4].isEmpty()) f.force = a[4];
+            l.add(f);
+        }
+        lat = Double.parseDouble(s[2]);
+        lon = Double.parseDouble(s[3]);
+        faces = l;
+        cat = Integer.parseInt(s[1]);
     }
 }
