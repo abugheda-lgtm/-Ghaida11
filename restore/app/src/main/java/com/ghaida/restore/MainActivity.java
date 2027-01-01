@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         SharedPreferences s = getPreferences(0);
-        mode = s.getInt("mode", 1); face = s.getInt("face", 2); tone = s.getBoolean("tone", true);
+        mode = s.getInt("mode", 0); face = s.getInt("face", 2); tone = s.getBoolean("tone", true);
         getWindow().setStatusBarColor(Color.WHITE);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         LinearLayout root = col();

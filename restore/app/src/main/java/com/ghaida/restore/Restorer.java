@@ -29,9 +29,11 @@ final class Restorer implements AutoCloseable {
         boolean grey = grey(src);
         int iw = src.getWidth(), ih = src.getHeight(), m = Math.max(iw, ih);
         Bitmap base = src;
+        int real = mode == GENTLE ? m : trueSize(src);
         pr.at(0.01, "تجهيز الصورة");
-        if (m < 420) { // tiny photos get a first pass, so the second has something to work with
-            base = enlarge(net(FAST), src, 1, x -> pr.at(0.01 + 0.06 * x, "تنظيف أولي"));
+        if (real < 700) { // tiny or very blurred: repair at the size that still holds detail, then enlarge again
+            Bitmap small = real < m ? scale(src, real) : src;
+            base = enlarge(net(FAST), small, 1, x -> pr.at(0.01 + 0.06 * x, "تنظيف أولي"));
         }
         boolean gentle = mode == GENTLE && m > 960;
         int work = gentle ? LONG / 2 : LONG / 4;
@@ -39,13 +41,27 @@ final class Restorer implements AutoCloseable {
         Bitmap out = enlarge(net(mode == BEST ? BEST : FAST), in, gentle ? 2 : 1, x -> pr.at(0.07 + 0.7 * x, "رفع الدقة إلى 4K"));
         if (in != base && in != src) in.recycle();
         if (base != src) base.recycle();
-        if (faceStrength > 0) faces(src, out, faceStrength, grey, pr);
+        if (faceStrength > 0) faces(real * 3 / 2 < m ? scale(src, real * 3 / 2) : src, out, faceStrength, grey, pr);
         if (tone || grey) {
             pr.at(0.97, "تصحيح الألوان");
             tone(out, tone, grey);
         }
         pr.at(1, "");
         return out;
+    }
+    /** The largest size at which the photo still looks crisp: a blurred 12 megapixel scan may really hold only 500 pixels. */
+    private static int trueSize(Bitmap b) {
+        int m = Math.max(b.getWidth(), b.getHeight());
+        for (int s : new int[]{960, 720, 560, 420}) {
+            if (s >= m) { if (s == 420) return m; continue; }
+            Bitmap x = scale(b, s);
+            int w = x.getWidth(), h = x.getHeight();
+            if (w < 64 || h < 64) return Math.min(m, 960);
+            int[] p = new int[w * h];
+            x.getPixels(p, 0, w, 0, 0, w, h);
+            if (Quality.of(p, w, h).sharp >= 0.08f) return s == 960 ? m : s;
+        }
+        return Math.min(m, 420);
     }
     private Net net(int mode) throws Exception {
         if (mode == BEST) { if (best == null) best = new Net(c, "best.onnx"); return best; }

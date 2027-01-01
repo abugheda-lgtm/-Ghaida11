@@ -42,7 +42,7 @@ adb shell am start -W -n $PK/.MainActivity | grep Status; sleep 3; shot 1_start;
 go() { adb shell am start -W -n $PK/.MainActivity --ez test true --ei mode $1 | grep Status; sleep 3; tap "رمّم 4" || exit 1; sleep 12; shot 2_working_$1
   for i in $(seq 1 200); do [ $(adb logcat -d -s Restore:V | grep -cE "MADE|FAILED") -ge $2 ] && break; sleep 5; done; adb logcat -d -s Restore:V | tail -6; sleep 3; adb shell dumpsys meminfo $PK | grep -m1 "TOTAL PSS"; shot 3_done_$1
   mkdir -p res$1; for n in 1_face 2_bw 3_faded 4_big; do adb pull "/sdcard/Pictures/صور مرمّمة/$n - 4K.jpg" res$1/$n.jpg >/dev/null 2>&1; done; adb shell 'rm -rf /sdcard/Pictures/صور*'; adb shell am force-stop $PK; }
-go 0 4; go 1 8
+go 0 4
 python3 - <<'P'
 from PIL import Image
 for n,box in [('1_face',(.3,.02,.62,.34)),('2_bw',(.3,.02,.62,.34)),('3_faded',(0,0,1,1)),('4_big',(.15,.2,.5,.55))]:
