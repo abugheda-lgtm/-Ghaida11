@@ -363,6 +363,10 @@ public class MainActivity extends Activity {
             p.setMargins(dp(3), dp(3), dp(3), dp(3));
             chips.addView(b, p);
         }
+        scroller.postDelayed(() -> { // right-to-left: the first group is at the far right
+            View v = chips.findViewWithTag(group);
+            if (v != null) scroller.scrollTo(Math.max(0, v.getRight() + dp(12) - scroller.getWidth()), 0);
+        }, 80);
         show();
         grid.setSelection(0);
     }
