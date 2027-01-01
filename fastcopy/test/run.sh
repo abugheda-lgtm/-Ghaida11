@@ -8,7 +8,7 @@ tap() {
     xy=$(python3 - "$1" <<'P'
 import sys,re,xml.etree.ElementTree as E
 for n in E.parse('u.xml').iter('node'):
-    if sys.argv[1].lower() in (n.get('text','')+'|'+n.get('content-desc','')).lower():
+    if n.get('text','').lower()==sys.argv[1][1:] if sys.argv[1][0]=='=' else sys.argv[1].lower() in (n.get('text','')+'|'+n.get('content-desc','')).lower():
         a=list(map(int,re.findall(r'\d+',n.get('bounds'))));print((a[0]+a[2])//2,(a[1]+a[3])//2);break
 P
 ); [ -n "$xy" ] && { [ "$3" = look ] || adb shell input tap $xy; sleep 2; return 0; }; sleep 2
@@ -26,7 +26,7 @@ P
 adb push data/AAtest/. /sdcard/AAtest/ | tail -1
 adb install -r "$1"; adb shell appops set --uid $PK MANAGE_EXTERNAL_STORAGE allow; adb shell pm grant $PK android.permission.POST_NOTIFICATIONS
 adb logcat -c; adb shell am start -W -n $PK/.MainActivity --ez saf true | grep Status; sleep 3; shot 1_phone
-tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "Documents"; tap "use this folder" || exit 1; tap "allow"; sleep 2; shot 4_drive
+tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "Documents"; tap "use this folder" || exit 1; tap "=allow" || exit 1; sleep 2; shot 4_drive
 tap "اختبار سرعة"; tap "نتيجة الاختبار" 40 look; shot 5_speed; tap "تم" 3
 tap "الجهاز"; tap "تحديد AAtest"; shot 6_selected; tap "نسخ 1"; tap "تخطي ما له"; sleep 1; shot 7_progress
 tap "أخرج الذاكرة" 60 look; shot 8_done; grep -oE 'text="[^"]*(اكتمل|متوسط)[^"]*"' u.xml; tap "تم" 3
