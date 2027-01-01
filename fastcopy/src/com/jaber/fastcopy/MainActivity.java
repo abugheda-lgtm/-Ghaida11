@@ -294,7 +294,7 @@ public class MainActivity extends Activity {
         empty.setVisibility(ready && !p.items.isEmpty() ? View.GONE : View.VISIBLE);
         empty.setText(ready ? (p.error != null ? p.error : "المجلد فارغ")
             : side == 0 ? "فعّل الوصول لجميع الملفات ثم ارجع للتطبيق"
-            : "وصّل الذاكرة بمنفذ USB-C، ثم افتحها واضغط «استخدام هذا المجلد»");
+            : "وصّل الذاكرة بمنفذ USB-C، ثم افتحها واضغط «استخدام هذا المجلد»\nإذا رفض النظام، أنشئ مجلدًا داخلها واختره");
         speed.setVisibility(ready && side == 1 ? View.VISIBLE : View.GONE);
         go.setVisibility(ready ? View.VISIBLE : View.GONE);
         go.setEnabled(!p.sel.isEmpty());

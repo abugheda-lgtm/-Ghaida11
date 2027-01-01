@@ -26,12 +26,12 @@ P
 adb push data/AAtest/. /sdcard/AAtest/ | tail -1
 adb install -r "$1"; adb shell appops set --uid $PK MANAGE_EXTERNAL_STORAGE allow; adb shell pm grant $PK android.permission.POST_NOTIFICATIONS
 adb logcat -c; adb shell am start -W -n $PK/.MainActivity --ez saf true | grep Status; sleep 3; shot 1_phone
-tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "use this folder" || exit 1; tap "allow"; sleep 2; shot 4_drive
+tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "Documents"; tap "use this folder" || exit 1; tap "allow"; sleep 2; shot 4_drive
 tap "اختبار سرعة"; tap "نتيجة الاختبار" 40 look; shot 5_speed; tap "تم" 3
 tap "الجهاز"; tap "تحديد AAtest"; shot 6_selected; tap "نسخ 1"; tap "تخطي ما له"; sleep 1; shot 7_progress
 tap "أخرج الذاكرة" 60 look; shot 8_done; grep -oE 'text="[^"]*(اكتمل|متوسط)[^"]*"' u.xml; tap "تم" 3
 sum() { adb shell "cd $1 && find . -type f -exec md5sum {} +" | tr -d '\r' | sort -k2; }
-sum /sdcard/AAtest > a.txt; sum /storage/$V/AAtest > b.txt; wc -l a.txt b.txt; cmp a.txt b.txt && echo "COPY IDENTICAL"
-adb shell ls /storage/$V
+sum /sdcard/AAtest > a.txt; sum /storage/$V/Documents/AAtest > b.txt; wc -l a.txt b.txt; cmp a.txt b.txt && echo "COPY IDENTICAL"
+adb shell ls /storage/$V/Documents
 adb logcat -d | grep -A8 "FATAL EXCEPTION" | head -20
 exit 0
