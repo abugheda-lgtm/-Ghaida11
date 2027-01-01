@@ -1,0 +1,63 @@
+name: Alive
+on:
+  push:
+    paths: ['alive/**', '.github/workflows/alive.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: alive
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        env:
+          DEBUG: ${{ github.ref != 'refs/heads/main' && '1' || '' }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$SDK/build-tools/$(ls "$SDK/build-tools" | grep -E '^[0-9.]+$' | sort -V | tail -1)"
+          PLATFORM="$SDK/platforms/$(ls "$SDK/platforms" | grep -E '^android-(3[4-9]|[4-9][0-9])(\.[0-9]+)?$' | sort -V | tail -1)"
+          JAR="$PLATFORM/android.jar"
+          echo "$BT"; echo "$JAR"
+          mkdir -p out/classes out/dex
+          if [ -n "$DEBUG" ]; then sed -i 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/' AndroidManifest.xml; fi
+          "$BT/aapt2" compile --dir res -o out/res.zip
+          "$BT/aapt2" link ${DEBUG:+--debug-mode} -o out/base.apk -I "$JAR" --manifest AndroidManifest.xml --min-sdk-version 30 --target-sdk-version 34 out/res.zip
+          javac -encoding UTF-8 -source 11 -target 11 -cp "$JAR" -d out/classes $(find src -name '*.java')
+          "$BT/d8" --release --min-api 30 --lib "$JAR" --output out/dex $(find out/classes -name '*.class')
+          zip -j out/base.apk out/dex/classes.dex
+          "$BT/zipalign" -f 4 out/base.apk out/aligned.apk
+          keytool -genkeypair -keystore out/key.jks -storepass fastcopy -keypass fastcopy -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AlivePhotos"
+          "$BT/apksigner" sign --ks out/key.jks --ks-pass pass:fastcopy --out AlivePhotos.apk out/aligned.apk
+          "$BT/apksigner" verify --verbose AlivePhotos.apk
+      - name: Allow the emulator
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Emulator test
+        if: github.ref != 'refs/heads/main'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          working-directory: alive/test
+          script: bash run.sh ../AlivePhotos.apk
+      - name: Show screens
+        if: always() && github.ref != 'refs/heads/main'
+        working-directory: alive/test
+        run: |
+          sudo apt-get install -yq imagemagick >/dev/null
+          cat mock.txt || true; for f in shots/*; do echo "@@IMG $f"; convert "$f" -resize '900x1100>' -quality 60 jpg:- | base64 -w 4000; echo "@@END"; done
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "alive-${GITHUB_RUN_NUMBER}" AlivePhotos.apk --title "AlivePhotos ${GITHUB_RUN_NUMBER}" --notes "APK"
