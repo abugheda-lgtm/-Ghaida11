@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private final Map<String, List<Photo>> groups = new LinkedHashMap<>();
     private final Set<Photo> excluded = new HashSet<>();
     private boolean cameraOnly;
-    private static final String[] MODES = {"النوع", "الأشخاص", "الأماكن", "التاريخ"},
+    private static final String[] MODES = {"النوع", "الوجوه", "الأماكن", "التاريخ"},
         REST = {"أخرى", "بدون شخص", "بدون موقع", "بدون تاريخ"};
     private List<Photo> photos = new ArrayList<>();
     private List<Photo> shown = new ArrayList<>();
@@ -158,7 +158,7 @@ public class MainActivity extends Activity {
     }
     private void refreshHome() {
         boolean ok = Environment.isExternalStorageManager();
-        intro.setText(ok ? "يتعرّف على صورك داخل الجوال وبدون إنترنت، ثم يعرضها لك حسب النوع والأشخاص والأماكن والتاريخ. لا تُنقل أي صورة قبل موافقتك.\n\nأسماء الأماكن من GeoNames"
+        intro.setText(ok ? "يتعرّف على صورك داخل الجوال وبدون إنترنت، ثم يعرضها لك حسب النوع (جماعية، ثنائية، شخصية، وثائق، مناظر) والوجوه والأماكن والتاريخ. لا تُنقل أي صورة قبل موافقتك.\n\nأسماء الأماكن من GeoNames"
             : "فعّل الوصول لجميع الملفات ثم ارجع للتطبيق.");
         allow.setVisibility(ok ? View.GONE : View.VISIBLE);
         camera.setVisibility(ok ? View.VISIBLE : View.GONE);
@@ -192,13 +192,14 @@ public class MainActivity extends Activity {
                 p.modified = c.getLong(3);
                 p.taken = c.getLong(4) > 0 ? c.getLong(4) : p.modified * 1000;
                 if (p.path == null || copies.contains(p.path)) continue;
-                if (cameraOnly && !p.path.contains("/DCIM/Camera/") && !folders.contains(new File(p.path).getParent())) continue;
+                if (cameraOnly && !p.path.contains("/DCIM/Camera/") && !folders.contains(new File(p.path).getParent())
+                    && !(p.path.contains("/Pictures/") && Arrays.asList(Photo.NAMES).contains(new File(p.path).getParentFile().getName()))) continue;
                 r.add(p);
             }
         }
         return r;
     }
-    private File memory() { return new File(getFilesDir(), "seen2.txt"); }
+    private File memory() { return new File(getFilesDir(), "seen3.txt"); }
     private Map<String, String[]> remembered() {
         Map<String, String[]> m = new HashMap<>();
         try (BufferedReader r = Files.newBufferedReader(memory().toPath())) {
@@ -341,7 +342,7 @@ public class MainActivity extends Activity {
             for (String x : g) m.computeIfAbsent(x, k -> new ArrayList<>()).add(p);
         }
         List<String> names = new ArrayList<>(m.keySet());
-        if (mode == 0) names = new ArrayList<>(Arrays.asList(Photo.NAMES).subList(0, 3));
+        if (mode == 0) names = new ArrayList<>(Arrays.asList(Photo.NAMES).subList(0, Photo.OTHER));
         else if (mode == 3) Collections.sort(names, Collections.reverseOrder());
         else Collections.sort(names, (a, b) -> {
             boolean x = unnamed(a), y = unnamed(b);

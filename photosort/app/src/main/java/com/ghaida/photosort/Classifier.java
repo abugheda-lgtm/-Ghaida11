@@ -53,10 +53,13 @@ final class Classifier implements AutoCloseable {
         float area = (float) w * h;
         InputImage im = InputImage.fromBitmap(b, 0);
 
-        float face = 0;
+        float face = 0, widest = 0;
+        List<Integer> widths = new ArrayList<>();
         List<Photo.Face> found = new ArrayList<>();
         for (Face f : Tasks.await(faces.process(im))) {
             Rect r = f.getBoundingBox();
+            widths.add(r.width());
+            widest = Math.max(widest, r.width());
             face = Math.max(face, r.width() * (float) r.height() / area);
             byte[] e = who.embed(full, f, full.getWidth() / (float) w);
             if (e != null) found.add(new Photo.Face(e, r.exactCenterX() / w, r.exactCenterY() / h, r.width() / (float) w));
@@ -82,8 +85,11 @@ final class Classifier implements AutoCloseable {
         int chars = 0;
         if (face < 0.12f) for (Text.TextBlock t : Tasks.await(reader.process(im)).getTextBlocks())
             for (Text.Line l : t.getLines()) if (l.getText().trim().length() > 2) chars += l.getText().trim().length();
+        int people = 0; // passers-by far behind the people in the photo are not counted
+        for (int x : widths) if (x >= widest * 0.35f) people++;
         int cat = decide(face, person, doc, view, paper, chars);
-        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s cat=%d faces=%d place=%.2f,%.2f face=%.3f paper=%.2f chars=%d %s", p.path, cat, found.size(), p.lat, p.lon, face, paper, chars, names));
+        if (cat == Photo.PEOPLE && people >= 2) cat = people == 2 ? Photo.PAIR : Photo.GROUP;
+        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s cat=%d people=%d faces=%d place=%.2f,%.2f face=%.3f paper=%.2f chars=%d %s", p.path, cat, people, found.size(), p.lat, p.lon, face, paper, chars, names));
         if (log) for (Photo.Face f : found) Log.i("PhotoSort", "FACE " + p.path + " " + android.util.Base64.encodeToString(f.vec, android.util.Base64.NO_WRAP));
         return cat;
     }

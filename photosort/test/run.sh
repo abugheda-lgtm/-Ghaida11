@@ -29,7 +29,7 @@ adb logcat -G 16M; adb logcat -c; adb shell am start -W -n $PK/.MainActivity; sl
 tap "فرز كل صور الجوال" || { adb logcat -d | grep -iE "ANR in|AndroidRuntime" | head; exit 0; }
 for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; sleep 3
 adb logcat -d -s PhotoSort:V AndroidRuntime:E | tee shots/log.txt
-shot 2_type; tap "التاريخ"; shot 3_date; tap "الأماكن"; shot 4_places; tap "الأشخاص"; shot 5_people
+shot 2_type; tap "التاريخ"; shot 3_date; tap "الأماكن"; shot 4_places; tap "الوجوه"; shot 5_people
 tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; tap "النوع"
 tap "تنفيذ الفرز"; shot 7_confirm; tap "نقل"; sleep 4; shot 8_done
 echo "== after move"; adb shell 'for d in /sdcard/Pictures/*/; do echo "$d $(ls "$d" | wc -l)"; done; ls /sdcard/Android/media/com.whatsapp/WhatsApp/Media/Images'

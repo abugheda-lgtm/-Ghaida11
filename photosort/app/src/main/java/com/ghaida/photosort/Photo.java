@@ -4,8 +4,8 @@ import android.util.Base64;
 import java.util.*;
 
 final class Photo {
-    static final int PEOPLE = 0, DOCS = 1, VIEWS = 2, OTHER = 3;
-    static final String[] NAMES = {"صور شخصية", "وثائق", "مناظر", "أخرى"};
+    static final int GROUP = 0, PAIR = 1, PEOPLE = 2, DOCS = 3, VIEWS = 4, OTHER = 5;
+    static final String[] NAMES = {"صور جماعية", "صور ثنائية", "صور شخصية", "وثائق", "مناظر", "أخرى"};
 
     static final class Face {
         final byte[] vec;           // unit vector * 127
