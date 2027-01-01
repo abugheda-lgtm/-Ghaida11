@@ -14,8 +14,7 @@ P
 ); [ -n "$xy" ] && { [ "$3" = look ] || adb shell input tap $xy; sleep 2; return 0; }; sleep 2
   done; echo "TAP NOT FOUND: $1"; grep -oE 'text="[^"]+"' u.xml | head -20; shot missing_$RANDOM; return 1; }
 for i in $(seq 1 30); do adb shell "mkdir -p /sdcard/AAtest" 2>/dev/null && break; sleep 2; done; adb shell settings put global hide_error_dialogs 1; sleep 30
-adb shell sm set-virtual-disk true; sleep 6; D=$(adb shell sm list-disks | tr -d '\r' | head -1); echo "disk $D"; adb shell sm partition $D public; sleep 12
-adb shell sm list-volumes; V=$(adb shell sm list-volumes public | tr -d '\r' | awk '{print $3}' | head -1); echo "volume $V"
+adb shell sm list-volumes; V=$(adb shell sm list-volumes public | tr -d '\r' | awk '{print $3}' | head -1); echo "volume $V"; [ -n "$V" ] || { adb shell sm set-virtual-disk true; for i in $(seq 1 20); do sleep 3; D=$(adb shell sm list-disks | tr -d "\r" | head -1); [ -n "$D" ] && break; done; echo "disk $D"; adb shell sm partition $D public; sleep 15; V=$(adb shell sm list-volumes public | tr -d "\r" | awk "{print \$3}" | head -1); echo "volume $V"; }; [ -n "$V" ] || exit 1
 python3 - <<'P'
 import os,random
 random.seed(5)
@@ -27,7 +26,7 @@ P
 adb push data/AAtest/. /sdcard/AAtest/ | tail -1
 adb install -r "$1"; adb shell appops set --uid $PK MANAGE_EXTERNAL_STORAGE allow; adb shell pm grant $PK android.permission.POST_NOTIFICATIONS
 adb logcat -c; adb shell am start -W -n $PK/.MainActivity --ez saf true | grep Status; sleep 3; shot 1_phone
-tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "use this folder"; tap "allow"; sleep 2; shot 4_drive
+tap "الذاكرة الخارجية"; shot 2_connect; tap "فتح الذاكرة"; sleep 2; shot 3_picker; tap "use this folder" || exit 1; tap "allow"; sleep 2; shot 4_drive
 tap "اختبار سرعة"; tap "نتيجة الاختبار" 40 look; shot 5_speed; tap "تم" 3
 tap "الجهاز"; tap "تحديد AAtest"; shot 6_selected; tap "نسخ 1"; tap "تخطي ما له"; sleep 1; shot 7_progress
 tap "أخرج الذاكرة" 60 look; shot 8_done; grep -oE 'text="[^"]*(اكتمل|متوسط)[^"]*"' u.xml; tap "تم" 3

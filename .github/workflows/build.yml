@@ -46,6 +46,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          sdcard-path-or-size: 900M
           working-directory: fastcopy/test
           script: bash run.sh ../FastCopy.apk
       - name: Show screens

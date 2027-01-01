@@ -249,6 +249,7 @@ public class MainActivity extends Activity {
                 TextView n = text(16, INK);
                 n.setMaxLines(2);
                 n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                n.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                 c.addView(n);
                 c.addView(text(13, GREY));
                 r.addView(c, weight());
