@@ -38,16 +38,18 @@ public class MainActivity extends Activity {
     private String group;
     private final Map<String, List<Photo>> groups = new LinkedHashMap<>();
     private final Set<Photo> excluded = new HashSet<>();
-    private boolean cameraOnly;
-    private static final String[] MODES = {"النوع", "الوجوه", "المدينة", "الدولة", "التاريخ", "المكررة", "المتشابهة", "غير الواضحة"},
-        REST = {"أخرى", "بدون شخص", "بدون موقع", "بدون موقع", "بدون تاريخ", "", "", "صور سليمة"};
-    private static final String SAME = "صور مكررة", NEAR = "صور متشابهة", BLURRY = "مهزوزة أو غير واضحة", DARK = "مظلمة";
+    private static final int CAMERA = 0, ALL = 1, ALBUMS = 2;
+    private int source;
+    private Set<String> dirs = new HashSet<>();
+    private static final String[] MODES = {"النوع", "الوجوه", "المدينة", "الدولة", "التاريخ", "المكررة", "المتشابهة", "غير الواضحة", "منخفضة الدقة"},
+        REST = {"أخرى", "بدون شخص", "بدون موقع", "بدون موقع", "بدون تاريخ", "", "", "صور سليمة", "دقة جيدة"};
+    private static final String SAME = "صور مكررة", NEAR = "صور متشابهة", BLURRY = "مهزوزة أو غير واضحة", DARK = "مظلمة", LOW = "صور منخفضة الدقة";
     private List<Photo> photos = new ArrayList<>();
     private List<Photo> shown = new ArrayList<>();
     private final Set<Photo> picked = new HashSet<>();
 
     private LinearLayout home, work, result;
-    private Button allow, camera, everything, undo, main;
+    private Button allow, albums, every, camera, everything, undo, main;
     private final Button[] tabs = new Button[MODES.length];
     private TextView intro, status, none;
     private LinearLayout chips, person;
@@ -78,8 +80,9 @@ public class MainActivity extends Activity {
         intro.setPadding(dp(20), 0, dp(20), dp(16));
         home.addView(intro);
         allow = add(home, "السماح بالوصول للصور", true, v -> askAccess());
-        camera = add(home, "فرز صور الكاميرا", true, v -> ask(true));
-        everything = add(home, "فرز كل صور الجوال", false, v -> ask(false));
+        albums = add(home, "فرز ألبومات أختارها", true, v -> pickAlbums());
+        camera = add(home, "فرز صور الكاميرا", false, v -> ask(CAMERA));
+        everything = add(home, "فرز كل صور الجوال", false, v -> ask(ALL));
         undo = add(home, "التراجع عن آخر فرز", false, v -> confirmUndo());
         root.addView(home);
 
@@ -144,7 +147,19 @@ public class MainActivity extends Activity {
         grid.setOnItemClickListener((a, v, i, id) -> { Photo p = shown.get(i); if (!picked.remove(p)) picked.add(p); show(); });
         grid.setOnItemLongClickListener((a, v, i, id) -> { preview(shown.get(i)); return true; });
         result.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
-        main = add(result, "", true, v -> { if (picked.isEmpty()) confirmRun(); else recategorize(); });
+        LinearLayout two = new LinearLayout(this);
+        two.setPadding(dp(12), dp(6), dp(12), dp(10));
+        main = button("", true);
+        main.setOnClickListener(v -> { if (picked.isEmpty()) confirmRun(group, null); else recategorize(); });
+        every = button("", false);
+        every.setOnClickListener(v -> { if (picked.isEmpty()) confirmRun(null, null); else confirmRun(group, new HashSet<>(picked)); });
+        for (Button x : new Button[]{main, every}) {
+            x.setTextSize(15);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(dp(4), 0, dp(4), 0);
+            two.addView(x, p);
+        }
+        result.addView(two);
         root.addView(result);
         setContentView(root);
         page(home);
@@ -168,6 +183,7 @@ public class MainActivity extends Activity {
         intro.setText(ok ? "يتعرّف على صورك داخل الجوال وبدون إنترنت، ثم يعرضها لك حسب النوع (جماعية، ثنائية، شخصية، وثائق، مناظر) والوجوه والمدينة والدولة والتاريخ، ويكشف المكررة والمتشابهة وغير الواضحة. لا تُنقل أي صورة قبل موافقتك.\n\nأسماء الأماكن من GeoNames"
             : "فعّل الوصول لجميع الملفات ثم ارجع للتطبيق.");
         allow.setVisibility(ok ? View.GONE : View.VISIBLE);
+        albums.setVisibility(ok ? View.VISIBLE : View.GONE);
         camera.setVisibility(ok ? View.VISIBLE : View.GONE);
         everything.setVisibility(ok ? View.VISIBLE : View.GONE);
         undo.setVisibility(ok && mover.canUndo() ? View.VISIBLE : View.GONE);
@@ -178,18 +194,40 @@ public class MainActivity extends Activity {
     }
 
     // ---------- recognition ----------
-    private void ask(boolean only) {
-        cameraOnly = only;
+    /** Lets the person open only some albums instead of waiting for the whole phone. */
+    private void pickAlbums() {
+        bg.execute(() -> {
+            source = ALL;
+            Map<String, Integer> n = new HashMap<>();
+            for (Photo p : query()) n.merge(new File(p.path).getParent(), 1, Integer::sum);
+            List<String> l = new ArrayList<>(n.keySet());
+            Collections.sort(l, (a, b) -> n.get(b) - n.get(a));
+            String[] names = new String[l.size()];
+            boolean[] on = new boolean[names.length];
+            for (int i = 0; i < names.length; i++) { names[i] = new File(l.get(i)).getName() + "  (" + n.get(l.get(i)) + ")"; on[i] = dirs.contains(l.get(i)); }
+            ui.post(() -> {
+                if (names.length == 0) { toast("لا توجد صور"); return; }
+                new AlertDialog.Builder(this).setTitle("اختر الألبومات").setMultiChoiceItems(names, on, (d, i, c) -> on[i] = c)
+                    .setNegativeButton("إلغاء", null).setPositiveButton("ابدأ", (d, w) -> {
+                        dirs = new HashSet<>();
+                        for (int i = 0; i < on.length; i++) if (on[i]) dirs.add(l.get(i));
+                        if (dirs.isEmpty()) toast("اختر ألبومًا واحدًا على الأقل"); else ask(ALBUMS);
+                    }).show();
+            });
+        });
+    }
+    private void ask(int from) {
+        source = from;
         // without this Android hides where a photo was taken
-        if (checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED) scan(only);
+        if (checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED) scan();
         else requestPermissions(new String[]{"android.permission.ACCESS_MEDIA_LOCATION",
             Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"}, 5);
     }
-    @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) { if (rq == 5 && !busy) scan(cameraOnly); }
-    private List<Photo> query(boolean cameraOnly) {
+    @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) { if (rq == 5 && !busy) scan(); }
+    private List<Photo> query() {
         List<Photo> r = new ArrayList<>();
         Set<String> copies = mover.copies(), folders = mover.folders();
-        String[] cols = {"_id", "_data", "_size", "date_modified", "datetaken"};
+        String[] cols = {"_id", "_data", "_size", "date_modified", "datetaken", "width", "height"};
         try (Cursor c = getContentResolver().query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cols, null, null, "date_added DESC")) {
             while (c != null && c.moveToNext()) {
                 Photo p = new Photo();
@@ -198,8 +236,11 @@ public class MainActivity extends Activity {
                 p.size = c.getLong(2);
                 p.modified = c.getLong(3);
                 p.taken = c.getLong(4) > 0 ? c.getLong(4) : p.modified * 1000;
+                p.width = c.getInt(5);
+                p.height = c.getInt(6);
                 if (p.path == null || copies.contains(p.path)) continue;
-                if (cameraOnly && !p.path.contains("/DCIM/Camera/") && !folders.contains(new File(p.path).getParent())
+                if (source == ALBUMS && !dirs.contains(new File(p.path).getParent())) continue;
+                if (source == CAMERA && !p.path.contains("/DCIM/Camera/") && !folders.contains(new File(p.path).getParent())
                     && !(p.path.contains("/Pictures/") && Arrays.asList(Photo.NAMES).contains(new File(p.path).getParentFile().getName()))) continue;
                 r.add(p);
             }
@@ -264,10 +305,10 @@ public class MainActivity extends Activity {
         bar.setIndeterminate(true);
         page(work);
     }
-    private void scan(boolean cameraOnly) {
+    private void scan() {
         begin("جاري البحث عن الصور");
         bg.execute(() -> {
-            final List<Photo> all = query(cameraOnly), todo = new ArrayList<>();
+            final List<Photo> all = query(), todo = new ArrayList<>();
             Map<String, String[]> old = remembered();
             for (Photo p : all) {
                 String[] c = old.get(p.key());
@@ -340,6 +381,7 @@ public class MainActivity extends Activity {
             if (mode == 5 && p.same >= 0) r.add(SAME);
             if (mode == 6 && p.near >= 0) r.add(NEAR);
             if (mode == 7 && p.look != null && !Mover.appOwned(p.path)) { if (p.look.dark()) r.add(DARK); else if (p.look.blurry()) r.add(BLURRY); }
+            if (mode == 8 && p.low() && !Mover.appOwned(p.path)) r.add(LOW);
             if (mode == 4) r.add(new java.text.SimpleDateFormat("yyyy-MM", Locale.US).format(new Date(p.taken)));
         }
         return r;
@@ -403,11 +445,15 @@ public class MainActivity extends Activity {
             : rest() ? "هذه الصور تبقى في مكانها"
             : mode == 1 ? "يُنشأ ألبوم لمن سمّيته فقط. إذا تكرر الشخص، أعطه نفس الاسم"
             : "اضغط على أي صورة في غير مكانها لتعديلها");
-        int go = jobs(false).size();
-        main.setText(!picked.isEmpty() ? (pairs() ? "تبديل: تبقى / زائدة (" : "تعديل المحدد (") + picked.size() + ")"
-            : go > 0 ? (mode >= 5 ? "نقلها لألبوم مستقل (" : "تنفيذ الفرز حسب " + MODES[mode] + " (") + go + ")" : mode == 1 ? "سمِّ شخصًا أولًا" : "لا يوجد ما يُنقل");
-        main.setEnabled(!picked.isEmpty() || go > 0);
-        main.setAlpha(main.isEnabled() ? 1f : 0.5f);
+        int here = jobs(false, group, null).size(), go = jobs(false, null, null).size();
+        int chosen = picked.isEmpty() ? 0 : jobs(false, group, picked).size();
+        main.setVisibility(picked.isEmpty() && here == 0 ? View.GONE : View.VISIBLE);
+        main.setText(!picked.isEmpty() ? (pairs() ? "تبديل: تبقى / زائدة (" : "تعديل المحدد (") + picked.size() + ")" : "نقل هذا القسم (" + here + ")");
+        // with one section, "all" would only repeat the first button
+        every.setVisibility(picked.isEmpty() ? (go > here || go == 0 ? View.VISIBLE : View.GONE) : chosen > 0 ? View.VISIBLE : View.GONE);
+        every.setText(!picked.isEmpty() ? "نقل المحدد فقط (" + chosen + ")" : go > 0 ? "نقل كل الأقسام (" + go + ")" : mode == 1 ? "سمِّ شخصًا أولًا" : "لا يوجد ما يُنقل");
+        every.setEnabled(!picked.isEmpty() || go > 0);
+        every.setAlpha(every.isEnabled() ? 1f : 0.6f);
         adapter.notifyDataSetChanged();
     }
     private void showFace() {
@@ -504,12 +550,13 @@ public class MainActivity extends Activity {
         }).show();
     }
     /** What a run would do. When moving, a photo of several people goes to the nearest face. */
-    private List<Mover.Job> jobs(boolean copy) {
+    private List<Mover.Job> jobs(boolean copy, String only, Set<Photo> some) {
         List<Mover.Job> r = new ArrayList<>();
         Set<String> mine = mover.folders();
-        for (Photo p : photos) {
+        for (Photo p : some != null ? some : photos) {
             boolean c = copy || Mover.appOwned(p.path);
             for (String g : groupsOf(p)) {
+                if (only != null && !only.equals(g)) continue;
                 if (mode == 1 && unnamed(g)) continue;
                 if (pairs() && keep(p)) continue;
                 if (g.equals(new File(p.path).getParentFile().getName()) && mine.contains(new File(p.path).getParent())) { if (c) continue; else break; }
@@ -581,28 +628,35 @@ public class MainActivity extends Activity {
     };
 
     // ---------- albums ----------
-    private void confirmRun() {
-        int own = 0;
-        for (Mover.Job j : jobs(false)) if (j.copy) own++;
-        String m = "تروح كل صورة لألبومها داخل مجلد Pictures، وتقدر تتراجع بعدها.\n\n"
-            + "نقل: ما ياخذ مساحة إضافية، والصورة تطلع من مكانها الحالي." + (mode == 1 ? " الصورة الجماعية تروح لصاحب أقرب وجه." : "") + "\nنسخ: الأصل يبقى مكانه وتاخذ الصور مساحة إضافية." + (mode == 1 ? " الصورة الجماعية تُنسخ لكل شخص فيها." : "")
-            
-            + (own > 0 ? "\n\n" + own + " صورة من واتساب أو تطبيقات أخرى تُنسخ دائمًا حتى ما تختفي من المحادثات." : "");
-        if (mode >= 5) {
-            new AlertDialog.Builder(this).setTitle("نقل " + jobs(false).size() + " صورة؟")
-                .setMessage("تنتقل لألبوم مستقل داخل Pictures لتراجعها وتحذف ما تريد بنفسك. التطبيق لا يحذف أي صورة، وتقدر تتراجع.")
-                .setPositiveButton("نقل", (d, w) -> apply(false)).setNeutralButton("إلغاء", null).show();
-            return;
-        }
-        new AlertDialog.Builder(this).setTitle("تنفيذ الفرز").setMessage(m)
-            .setPositiveButton("نقل", (d, w) -> apply(false)).setNegativeButton("نسخ", (d, w) -> apply(true))
-            .setNeutralButton("إلغاء", null).show();
+    private void confirmRun(String only, Set<Photo> some) {
+        int own = 0, n = 0;
+        for (Mover.Job j : jobs(false, only, some)) { n++; if (j.copy) own++; }
+        AlertDialog.Builder d = new AlertDialog.Builder(this).setTitle("نقل " + n + " صورة؟").setNeutralButton("إلغاء", null)
+            .setPositiveButton("نقل", (x, w) -> files(jobs(false, only, some)));
+        if (mode >= 5) d.setMessage("تنتقل لألبوم مستقل تراجعه وتحذف منه ما تريد بنفسك. التطبيق لا يحذف أي صورة، وتقدر تتراجع.");
+        else d.setMessage("نقل: يتغير معرض الجوال نفسه، فتطلع الصورة من ألبومها الحالي وتدخل ألبومها الجديد." + (mode == 1 && only == null ? " الصورة الجماعية تروح لصاحب أقرب وجه." : "")
+                + "\n\nنسخ: الأصل يبقى مكانه وتظهر الصورة مرتين في المعرض.\n\nتقدر تتراجع في الحالتين."
+                + (own > 0 ? "\n\n" + own + " صورة من واتساب أو تطبيقات أخرى تُنسخ دائمًا حتى ما تختفي من المحادثات." : ""))
+            .setNegativeButton("نسخ", (x, w) -> files(jobs(true, only, some)));
+        d.show();
     }
     private void confirmUndo() {
         new AlertDialog.Builder(this).setTitle("التراجع عن آخر فرز؟").setMessage("ترجع الصور المنقولة لمكانها، وتُحذف النسخ التي أنشأها التطبيق.")
             .setPositiveButton("تراجع", (d, w) -> files(null)).setNegativeButton("إلغاء", null).show();
     }
-    private void apply(boolean copy) { files(jobs(copy)); }
+    /** Waits until the phone's own gallery knows about every change. */
+    private void tellGallery(List<String> paths) {
+        if (paths.isEmpty()) return;
+        ui.post(() -> status.setText("جاري تحديث معرض الجوال"));
+        CountDownLatch left = new CountDownLatch(paths.size());
+        for (int i = 0; i < paths.size(); i += 200)
+            MediaScannerConnection.scanFile(this, paths.subList(i, Math.min(paths.size(), i + 200)).toArray(new String[0]), null, (p, u) -> left.countDown());
+        try { left.await(20 + paths.size() / 20, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+    }
+    private void openGallery() {
+        try { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (ActivityNotFoundException e) { toast("افتح المعرض من الشاشة الرئيسية"); }
+    }
     private void files(List<Mover.Job> list) {
         begin(list == null ? "جاري التراجع" : "جاري الفرز");
         bg.execute(() -> {
@@ -610,20 +664,23 @@ public class MainActivity extends Activity {
             try {
                 Mover.Progress pr = n -> { if (n % 10 == 0) ui.post(() -> status.setText((list == null ? "جاري التراجع: " : "جاري الفرز: ") + n)); };
                 r = list == null ? mover.undo(pr) : mover.run(list, pr);
-                for (int i = 0; i < r.changed.size(); i += 200)
-                    MediaScannerConnection.scanFile(this, r.changed.subList(i, Math.min(r.changed.size(), i + 200)).toArray(new String[0]), null, null);
+                tellGallery(r.changed);
             } catch (IOException | RuntimeException e) { if (Classifier.log) Log.w("PhotoSort", e); }
             final Mover.Result f = r;
             ui.post(() -> {
                 busy = false;
-                photos.clear();
-                page(home);
+                // stay on the results, so the next section can follow straight away
+                List<Photo> left = new ArrayList<>();
+                if (list != null) for (Photo p : photos) if (f == null || !f.gone.contains(p.path)) left.add(p);
+                photos = left;
+                picked.clear();
+                if (left.isEmpty()) page(home); else { regroup(); page(result); }
                 String m = f == null ? "حدث خطأ ولم تكتمل العملية."
                     : list == null ? "رجعت " + f.moved + " صورة."
                     : (f.moved > 0 ? "نُقلت " + f.moved + " صورة. " : "") + (f.copied > 0 ? "نُسخت " + f.copied + " صورة. " : "")
-                        + (f.skipped > 0 ? "موجودة من قبل: " + f.skipped + ". " : "") + "\nتلقاها في تطبيق الاستديو كألبومات.";
+                        + (f.skipped > 0 ? "موجودة من قبل: " + f.skipped + ". " : "") + "\nتلقاها الآن في معرض الجوال كألبومات.";
                 if (f != null && f.failed > 0) m += "\nتعذّر: " + f.failed;
-                new AlertDialog.Builder(this).setTitle("انتهى").setMessage(m).setPositiveButton("تم", null).show();
+                new AlertDialog.Builder(this).setTitle("انتهى").setMessage(m).setPositiveButton("تم", null).setNegativeButton("فتح المعرض", (d, w) -> openGallery()).show();
             });
         });
     }

@@ -8,7 +8,7 @@ import java.util.*;
 /** Puts photos in their albums and can undo the last run. Never overwrites a file. */
 final class Mover {
     interface Progress { void at(int done); }
-    static final class Result { int moved, copied, skipped, failed; List<String> changed = new ArrayList<>(); }
+    static final class Result { int moved, copied, skipped, failed; List<String> changed = new ArrayList<>(); Set<String> gone = new HashSet<>(); }
 
     private final File albums, undoDir;
     Mover(File pictures, File undoDir) { albums = pictures; this.undoDir = undoDir; undoDir.mkdirs(); }
@@ -62,6 +62,7 @@ final class Mover {
                     } else {
                         if (!from.renameTo(to)) throw new IOException();
                         r.moved++;
+                        r.gone.add(from.getPath());
                         r.changed.add(from.getPath());
                     }
                     r.changed.add(to.getPath());

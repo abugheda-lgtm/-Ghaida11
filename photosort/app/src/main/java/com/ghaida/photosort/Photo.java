@@ -19,10 +19,14 @@ final class Photo {
     volatile int cat = -1;
     double lat = Double.NaN, lon = Double.NaN;
     volatile List<Face> faces = new ArrayList<>();
+    int width, height;
     String place, country;
     Quality look;
     int same = -1, near = -1;   // set of identical or look-alike photos
     boolean keepSame, keepNear; // the one that stays
+
+    /** Under one megapixel: soft when printed or zoomed. */
+    boolean low() { return width > 0 && height > 0 && (long) width * height < 1000000; }
 
     String key() { return id + ":" + size + ":" + modified; }
     android.net.Uri uri() {
