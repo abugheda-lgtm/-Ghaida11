@@ -2,6 +2,7 @@ package com.ghaida.film;
 
 import android.content.Context;
 import android.graphics.*;
+import android.graphics.Matrix;
 import android.opengl.*;
 import android.text.*;
 import android.view.Surface;
