@@ -41,8 +41,8 @@ adb shell am start -W -n $PK/.MainActivity --ei h 360 | grep Status; sleep 2; sh
 tap "ألبوم كامل" || exit 1; sleep 2; shot 02_tree
 tap "=Pictures" 4 || { tap "show roots" 3; tap "sdk_gphone" 3; tap "=Pictures" 4; }; tap "=Trip" 4 || exit 1; tap "use this folder" || exit 1; tap "=allow" || exit 1; sleep 5; shot 03_photos
 tap "الصور (15)" 4 look && echo "PHOTOS OK"
-tap "=5 ثواني"; tap "=3 ثواني"; tap "=بدون" || tap "عنوان"; adb shell input text "Trip2027"; tap "=حفظ"; sleep 1; shot 04_settings
-tap "إضافة ملفات صوت" || { adb shell input swipe 500 1500 500 1000; tap "إضافة ملفات صوت"; }; sleep 2; tap "=a.mp3" 4 || { tap "show roots" 3; tap "=audio" 3; tap "=a.mp3" 3; }; sleep 3; shot 05_sound
+tap "=5 ثواني"; tap "=3 ثواني"; adb shell input swipe 500 1800 500 900; sleep 1; tap "=بدون" || exit 1; adb shell input text "Trip2027"; tap "=حفظ"; sleep 1; shot 04_settings
+adb shell input swipe 500 900 500 1500; sleep 1; tap "إضافة ملفات صوت" || exit 1; sleep 2; tap "=a.mp3" 3 || { tap "show roots" 3; tap "=audio" 3; sleep 2; tap "=unknown" 3; sleep 1; tap "=unknown" 3; tap "=a.mp3" 3 || exit 1; }; sleep 3; shot 05_sound
 adb shell input swipe 500 1000 500 1700; sleep 1; tap "=معاينة"; sleep 9; shot 06_preview; sleep 4; shot 07_preview; adb shell input tap $PX $PY; sleep 2
 tap "اصنع الفيلم" || exit 1; sleep 10; shot 08_making; adb shell input keyevent HOME
 for i in $(seq 1 120); do adb logcat -d -s Film:V | grep -qE "MADE|FAILED" && break; sleep 3; done; adb logcat -d -s Film:V | tail -30
