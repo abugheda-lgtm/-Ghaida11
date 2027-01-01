@@ -17,7 +17,7 @@ tap() { # text, tries, "look"
     adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml u.xml >/dev/null 2>&1
     set -- "$1" "$2" "$3" $(python3 find.py "$1")
     if [ "$4" = X ]; then echo "closing a system dialog"; adb shell input tap $5 $6
-    elif [ "$4" = T ]; then [ "$3" = look ] || adb shell input tap $5 $6; sleep 1.5; return 0; fi
+    elif [ "$4" = T ]; then [ "$3" = look ] || { adb shell input tap $5 $6; PX=$5; PY=$6; }; sleep 1.5; return 0; fi
     set -- "$1" "$2" "$3"; sleep 1.5
   done; echo "TAP NOT FOUND: $1"; grep -oE 'text="[^"]+"' u.xml | head -12; shot missing_$RANDOM; return 1; }
 sudo apt-get install -yq ffmpeg espeak-ng >/dev/null 2>&1
@@ -36,9 +36,9 @@ import sys,numpy as np
 x=np.fromfile('out.raw','<i2').astype(float);r=int(float(sys.argv[2]));n=len(x);m=x[n//4:n*3//4];f=np.fft.rfft(m*np.hanning(len(m)));print('PITCH %.1f want %s level %.0f'%(np.argmax(abs(f))*r/len(m),sys.argv[1],abs(m).max()))
 P
 }
-pick tone.mp3; shot 2_open; tap "=تشغيل"; sleep 5; shot 3_playing
+pick tone.mp3; shot 2_open; tap "=تشغيل" || exit 1; sleep 5; shot 3_playing
 adb shell dumpsys audio | grep -E "u/pid:.*started|state:started" | head -3; adb shell dumpsys activity services $PK | grep -m1 isForeground
-adb shell input keyevent HOME; sleep 4; adb shell am start -n $PK/.MainActivity >/dev/null; sleep 2; shot 4_back; tap "إيقاف مؤقت"
+adb shell input keyevent HOME; sleep 4; adb shell am start -n $PK/.MainActivity >/dev/null; sleep 2; shot 4_back; adb shell input tap $PX $PY; sleep 1; tap "=تشغيل" 4 look && echo "PAUSED OK"
 for i in 1 2 3 4; do tap "زيادة حدة الصوت"; done; adb shell input swipe 500 1900 500 900; sleep 1; shot 5_settings
 tap "حفظ نسخة"; { tap "تم الحفظ" 15 look || exit 1; }; shot 6_saved; tap "=تم"; saved "tone - 1.5x.m4a" 493.9 44100
 adb shell input swipe 500 900 500 2000; pick clip.mp4; adb shell input swipe 500 900 500 2000; tap "=2x"; adb shell input swipe 500 1900 500 900; tap "رجّع الإعدادات"; adb shell input swipe 500 900 500 2000; tap "=2x"; adb shell input swipe 500 1900 500 900

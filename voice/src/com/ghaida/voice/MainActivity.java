@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
 
         speed = new Dial(panel, "السرعة", 0.5, 3, 0.05, p.speed, v -> fmt(v) + "x", v -> p.speed = v);
         LinearLayout c = new LinearLayout(this);
-        c.setPadding(dp(12), 0, dp(12), 0);
+        c.setPadding(dp(12), dp(6), dp(12), 0);
         for (int i = 0; i < chips.length; i++) {
             final double v = PRESETS[i];
             chips[i] = button(fmt(v) + "x", false);
@@ -215,13 +215,13 @@ public class MainActivity extends Activity {
         ui.postDelayed(this, 300);
         Player p = PlayService.player;
         if (p != null) {
-            play.setText(p.playing() ? "إيقاف مؤقت" : "تشغيل");
-            if (!dragging && p.durationUs > 0) { seek.setProgress((int) (p.atUs * 1000 / p.durationUs)); now.setText(time(p.atUs / 1000000)); }
+            say(play, p.playing() ? "إيقاف مؤقت" : "تشغيل");
+            if (!dragging && p.durationUs > 0) { seek.setProgress((int) (p.atUs * 1000 / p.durationUs)); say(now, time(p.atUs / 1000000)); }
             times();
             if (p.error != null) { String e = p.error; p.error = null; new AlertDialog.Builder(MainActivity.this).setMessage("تعذّر فتح الملف.\n" + e).setPositiveButton("تم", null).show(); }
         }
         Saver s = PlayService.saver;
-        save.setText(PlayService.saving() ? "جاري الحفظ " + s.percent + "%  (اضغط للإلغاء)" : "حفظ نسخة جديدة");
+        say(save, PlayService.saving() ? "جاري الحفظ " + s.percent + "%  (اضغط للإلغاء)" : "حفظ نسخة جديدة");
         if (s != null && s.finished && told != s) {
             told = s;
             PlayService.saver = null;
@@ -234,8 +234,11 @@ public class MainActivity extends Activity {
     } };
     private void times() {
         Player p = PlayService.player;
-        if (p != null && p.durationUs > 0) total.setText(time(p.durationUs / 1000000) + "  ←  " + time((long) (p.durationUs / 1000000 / speed.get())));
-        for (int i = 0; i < chips.length; i++) paint(chips[i], Math.abs(speed.get() - PRESETS[i]) < 0.01);
+        if (p != null && p.durationUs > 0) say(total, time(p.durationUs / 1000000) + "  ←  " + time((long) (p.durationUs / 1000000 / speed.get())));
+        for (int i = 0; i < chips.length; i++) {
+            Boolean on = Math.abs(speed.get() - PRESETS[i]) < 0.01;
+            if (!on.equals(chips[i].getTag())) { chips[i].setTag(on); paint(chips[i], on); }
+        }
     }
     private void keep() {
         Dsp.Params p = PlayService.params;
@@ -243,6 +246,8 @@ public class MainActivity extends Activity {
     }
 
     // ---------- helpers ----------
+    /** Redraws only what changed, so an idle screen costs no battery. */
+    private static void say(TextView v, String s) { if (!s.contentEquals(v.getText())) v.setText(s); }
     private static String fmt(double v) { String s = String.format(Locale.US, "%.2f", v); return s.replaceAll("0+$", "").replaceAll("\\.$", ""); }
     private static String time(long s) { return s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%d:%02d", s / 60, s % 60); }
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
