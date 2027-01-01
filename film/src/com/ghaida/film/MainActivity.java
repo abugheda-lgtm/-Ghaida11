@@ -187,8 +187,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         toast("جاري إضافة " + u.size() + " صورة");
         io.execute(() -> {
             List<Film.Shot> l = new ArrayList<>();
+            int broken = 0;
             for (Uri x : u) {
                 if (!"content".equals(x.getScheme())) continue;
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                try (InputStream in = getContentResolver().openInputStream(x)) { BitmapFactory.decodeStream(in, null, o); } catch (Exception ignored) { }
+                if (o.outWidth <= 0) { broken++; continue; }
                 Film.Shot s = new Film.Shot();
                 s.uri = x;
                 try (Cursor c = getContentResolver().query(x, null, null, null, null)) {
@@ -206,7 +211,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 l.add(s);
             }
             Collections.sort(l, (a, b) -> Long.compare(a.time, b.time));
-            ui.post(() -> { film.shots.addAll(l); photosChanged(); });
+            final int f = broken;
+            ui.post(() -> { film.shots.addAll(l); photosChanged(); if (f > 0) toast(f + " صورة تالفة ما انضافت"); });
         });
     }
     private void addSounds(List<Uri> u) {
