@@ -9,7 +9,7 @@ tap() { # by visible text
     xy=$(python3 - "$1" <<'P'
 import sys,re,xml.etree.ElementTree as E
 for n in E.parse('u.xml').iter('node'):
-    if n.get('text','').startswith(sys.argv[1]):
+    if (n.get('text','')==sys.argv[1][1:] if sys.argv[1][0]=='=' else n.get('text','').startswith(sys.argv[1])):
         a=list(map(int,re.findall(r'\d+',n.get('bounds'))));print((a[0]+a[2])//2,(a[1]+a[3])//2);break
 P
 ); [ -n "$xy" ] && { adb shell input tap $xy; sleep 2; return 0; }; sleep 2
@@ -30,11 +30,11 @@ tap "فرز كل صور الجوال" || { adb logcat -d | grep -iE "ANR in|Andr
 for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; sleep 3
 adb logcat -d -s PhotoSort:V AndroidRuntime:E | tee shots/log.txt
 shot 2_type; tap "التاريخ"; shot 3_date; tap "الدولة"; shot 4_country; tap "الوجوه"; shot 5_people
-tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; swipe() { adb shell input swipe $1 250 $2 250 300; sleep 1; }; swipe 200 900; tap "المكررة"; shot a_same; tap "المتشابهة"; shot b_near; tap "غير الواضحة"; shot c_blur; tap "نقلها لألبوم"; tap "نقل"; sleep 3; tap "تم"; adb shell ls /sdcard/Pictures; tap "التراجع عن آخر"; tap "تراجع"; sleep 3; tap "تم"; tap "فرز كل صور الجوال"; sleep 12
-tap "تنفيذ الفرز"; shot 7_confirm; tap "نقل"; sleep 4; shot 8_done
+tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; swipe() { adb shell input swipe $1 250 $2 250 300; sleep 1; }; swipe 200 900; tap "المكررة"; shot a_same; tap "المتشابهة"; shot b_near; tap "غير الواضحة"; shot c_blur; tap "نقلها لألبوم"; tap "=نقل"; sleep 3; tap "تم"; adb shell ls /sdcard/Pictures; tap "التراجع عن آخر"; tap "=تراجع"; sleep 3; tap "تم"; tap "فرز كل صور الجوال"; sleep 12
+tap "تنفيذ الفرز"; shot 7_confirm; tap "=نقل"; sleep 4; shot 8_done
 echo "== after move"; adb shell 'for d in /sdcard/Pictures/*/; do echo "$d $(ls "$d" | wc -l)"; done; ls /sdcard/Android/media/com.whatsapp/WhatsApp/Media/Images'
 echo "camera left: $(adb shell find /sdcard/DCIM/Camera -type f | wc -l) of $before"
-tap "تم"; tap "التراجع عن آخر"; tap "تراجع"; sleep 4; shot 9_undone
+tap "تم"; tap "التراجع عن آخر"; tap "=تراجع"; sleep 4; shot 9_undone
 after=$(adb shell find /sdcard/DCIM/Camera -type f | wc -l); echo "== after undo: camera $after of $before; albums: $(adb shell 'ls /sdcard/Pictures')"
 adb shell 'cd /sdcard/DCIM/Camera; md5sum *' | sort -k2 > a.txt; (cd imgs; md5sum *) | sort -k2 > b.txt; diff <(tr -d '\r' < a.txt | awk '{print $1,$2}') <(awk '{print $1,$2}' b.txt) && echo "undo restored every file exactly"
 adb logcat -d | grep -A6 "FATAL EXCEPTION" | head

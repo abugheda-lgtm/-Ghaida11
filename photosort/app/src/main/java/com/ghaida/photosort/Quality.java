@@ -67,7 +67,7 @@ final class Quality {
         for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { s += l[y * w + x]; n++; }
         return n == 0 ? 0 : (int) (s * 16 / n);
     }
-    static float BLUR = 0.066f;
+    static float BLUR = 0.058f;
     boolean dark() { return mean < 38 && bright < 120; }
     boolean blurry() { return sharp < BLUR; }
 
