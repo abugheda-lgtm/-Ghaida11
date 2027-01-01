@@ -29,8 +29,8 @@ adb logcat -G 16M; adb logcat -c; adb shell am start -W -n $PK/.MainActivity; sl
 tap "فرز كل صور الجوال" || { adb logcat -d | grep -iE "ANR in|AndroidRuntime" | head; exit 0; }
 for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; sleep 3
 adb logcat -d -s PhotoSort:V AndroidRuntime:E | tee shots/log.txt
-shot 2_type; tap "التاريخ"; shot 3_date; tap "الأماكن"; shot 4_places; tap "الوجوه"; shot 5_people
-tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; tap "النوع"
+shot 2_type; tap "التاريخ"; shot 3_date; tap "الدولة"; shot 4_country; tap "الوجوه"; shot 5_people
+tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; swipe() { adb shell input swipe $1 250 $2 250 300; sleep 1; }; swipe 200 900; tap "المكررة"; shot a_same; tap "المتشابهة"; shot b_near; tap "غير الواضحة"; shot c_blur; tap "نقلها لألبوم"; tap "نقل"; sleep 3; tap "تم"; adb shell ls /sdcard/Pictures; tap "التراجع عن آخر"; tap "تراجع"; sleep 3; tap "تم"; tap "فرز كل صور الجوال"; sleep 12
 tap "تنفيذ الفرز"; shot 7_confirm; tap "نقل"; sleep 4; shot 8_done
 echo "== after move"; adb shell 'for d in /sdcard/Pictures/*/; do echo "$d $(ls "$d" | wc -l)"; done; ls /sdcard/Android/media/com.whatsapp/WhatsApp/Media/Images'
 echo "camera left: $(adb shell find /sdcard/DCIM/Camera -type f | wc -l) of $before"

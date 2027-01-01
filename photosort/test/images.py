@@ -33,6 +33,11 @@ for i in '139 285 632 724 785 802 872 885 1000 1268 1296 1353 1425 1490 1503 153
     try: urllib.request.urlretrieve(f'http://images.cocodataset.org/val2017/{int(i):012d}.jpg', f'imgs/x_{i}.jpg')
     except Exception as e: print(i, e)
 
+import shutil
+from PIL import ImageEnhance
+shutil.copy('imgs/V_china.jpg', 'imgs/C_china_copy.jpg'); shutil.copy('imgs/L_2_3.jpg', 'imgs/C_face_copy.jpg')
+q = Image.open('imgs/V_flower.jpg'); q.crop((12, 9, q.width, q.height)).save('imgs/S_flower2.jpg', quality=90); ImageEnhance.Brightness(q).enhance(1.1).save('imgs/S_flower3.jpg', quality=80)
+Image.open('imgs/O_coffee.jpg').filter(ImageFilter.GaussianBlur(4)).save('imgs/B_blur.jpg'); ImageEnhance.Brightness(Image.open('imgs/x_632.jpg')).enhance(0.12).save('imgs/K_dark.jpg')
 def gps(n, lat, lon):
     im = Image.open(f'imgs/{n}.jpg'); e = im.getexif(); g = e.get_ifd(0x8825)
     q = lambda v: (int(abs(v)), int(abs(v) * 60 % 60), round(abs(v) * 3600 % 60, 2))

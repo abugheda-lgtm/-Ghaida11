@@ -6,7 +6,8 @@ import java.util.*;
 
 /** Nearest town for a coordinate, without internet. Names: GeoNames, CC BY 4.0. */
 final class Places {
-    private static final class P { float lat, lon; int pop; String name; }
+    private static final class P { float lat, lon; int pop; String name, code; }
+    private static final Locale AR = new Locale("ar");
     private final Map<Integer, List<P>> grid = new HashMap<>();
 
     Places(InputStream in) throws IOException {
@@ -18,6 +19,7 @@ final class Places {
                 p.lon = Float.parseFloat(s[1]);
                 p.pop = Integer.parseInt(s[2]);
                 p.name = s[3];
+                p.code = s[4];
                 grid.computeIfAbsent(cell(p.lat, p.lon), k -> new ArrayList<>()).add(p);
             }
         }
@@ -25,8 +27,9 @@ final class Places {
     private static int cell(double lat, double lon) { return (int) Math.floor(lat) * 1000 + Math.floorMod((int) Math.floor(lon), 360); }
 
     /** Big cities reach further than villages, so a suburb is named after its city. */
-    String name(double lat, double lon) {
-        if (Double.isNaN(lat) || Double.isNaN(lon)) return null;
+    void name(Photo photo) {
+        double lat = photo.lat, lon = photo.lon;
+        if (Double.isNaN(lat) || Double.isNaN(lon)) return;
         P best = null;
         double top = Double.MAX_VALUE, far = 0;
         for (int a = -1; a <= 1; a++) for (int o = -2; o <= 2; o++) {
@@ -37,7 +40,8 @@ final class Places {
                 if (s < top) { top = s; best = p; far = km; }
             }
         }
-        if (best == null || far > 110) return "خارج المدن";
-        return far > Math.max(20, 0.02 * Math.sqrt(best.pop)) ? "قرب " + best.name : best.name;
+        if (best != null) photo.country = new Locale("", best.code).getDisplayCountry(AR);
+        if (best == null || far > 110) photo.place = "خارج المدن";
+        else photo.place = far > Math.max(20, 0.02 * Math.sqrt(best.pop)) ? "قرب " + best.name : best.name;
     }
 }

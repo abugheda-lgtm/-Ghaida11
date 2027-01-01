@@ -38,7 +38,6 @@ final class Classifier implements AutoCloseable {
             float[] ll = new float[2];
             if (new android.media.ExifInterface(p.path).getLatLong(ll) && (ll[0] != 0 || ll[1] != 0)) { p.lat = ll[0]; p.lon = ll[1]; }
         } catch (java.io.IOException | RuntimeException ignored) { }
-        if (p.path.toLowerCase(Locale.ROOT).contains("screenshot")) return Photo.OTHER;
         Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, p.uri()), (d, info, s) -> {
             int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
@@ -50,6 +49,10 @@ final class Classifier implements AutoCloseable {
         if (m > 1024) b = Bitmap.createScaledBitmap(b, Math.max(32, b.getWidth() * 1024 / m), Math.max(32, b.getHeight() * 1024 / m), true);
         int w = b.getWidth(), h = b.getHeight();
         if (w < 32 || h < 32) return Photo.OTHER;
+        int[] all = new int[w * h];
+        b.getPixels(all, 0, w, 0, 0, w, h);
+        p.look = Quality.of(all, w, h);
+        if (p.path.toLowerCase(Locale.ROOT).contains("screenshot")) return Photo.OTHER;
         float area = (float) w * h;
         InputImage im = InputImage.fromBitmap(b, 0);
 
@@ -89,7 +92,7 @@ final class Classifier implements AutoCloseable {
         for (int x : widths) if (x >= widest * 0.35f) people++;
         int cat = decide(face, person, doc, view, paper, chars);
         if (cat == Photo.PEOPLE && people >= 2) cat = people == 2 ? Photo.PAIR : Photo.GROUP;
-        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s cat=%d people=%d faces=%d place=%.2f,%.2f face=%.3f paper=%.2f chars=%d %s", p.path, cat, people, found.size(), p.lat, p.lon, face, paper, chars, names));
+        if (log) Log.i("PhotoSort", String.format(Locale.US, "RESULT %s sharp=%.3f mean=%d bright=%d cat=%d people=%d faces=%d place=%.2f,%.2f face=%.3f paper=%.2f chars=%d %s", p.path, p.look.sharp, p.look.mean, p.look.bright, cat, people, found.size(), p.lat, p.lon, face, paper, chars, names));
         if (log) for (Photo.Face f : found) Log.i("PhotoSort", "FACE " + p.path + " " + android.util.Base64.encodeToString(f.vec, android.util.Base64.NO_WRAP));
         return cat;
     }
