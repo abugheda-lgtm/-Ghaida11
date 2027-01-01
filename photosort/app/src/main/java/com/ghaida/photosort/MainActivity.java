@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(31, 78, 140), PALE = Color.rgb(228, 236, 247),
         INK = Color.rgb(27, 34, 44), GREY = Color.rgb(92, 102, 115);
-    private static final int WORKERS = 3;
+    private static final int WORKERS = Math.max(3, Math.min(5, Runtime.getRuntime().availableProcessors() - 2));
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newSingleThreadExecutor(), thumbs = Executors.newFixedThreadPool(4);
@@ -165,7 +165,7 @@ public class MainActivity extends Activity {
         page(home);
     }
     @Override protected void onResume() { super.onResume(); refreshHome(); }
-    @Override protected void onDestroy() { super.onDestroy(); stop = true; bg.shutdown(); thumbs.shutdownNow(); }
+    @Override protected void onDestroy() { super.onDestroy(); KeepAlive.stop(this); stop = true; bg.shutdown(); thumbs.shutdownNow(); }
     @Override public void onBackPressed() {
         if (busy) moveTaskToBack(true);
         else if (!picked.isEmpty()) { picked.clear(); show(); }
@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
         // without this Android hides where a photo was taken
         if (checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED) scan();
         else requestPermissions(new String[]{"android.permission.ACCESS_MEDIA_LOCATION",
-            Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"}, 5);
+            Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE", "android.permission.POST_NOTIFICATIONS"}, 5);
     }
     @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) { if (rq == 5 && !busy) scan(); }
     private List<Photo> query() {
@@ -307,6 +307,7 @@ public class MainActivity extends Activity {
     }
     private void scan() {
         begin("جاري البحث عن الصور");
+        KeepAlive.start(this);
         bg.execute(() -> {
             final List<Photo> all = query(), todo = new ArrayList<>();
             Map<String, String[]> old = remembered();
@@ -335,7 +336,8 @@ public class MainActivity extends Activity {
                     long left = d == 0 ? 0 : (SystemClock.elapsedRealtime() - t0) * (todo.size() - d) / d / 1000;
                     ui.post(() -> {
                         progress(d, todo.size());
-                        status.setText("تعرّفت على " + d + " من " + todo.size() + " صورة\n" + (d < 5 ? "" : "المتبقي تقريبًا " + (left >= 60 ? left / 60 + " د " : "") + left % 60 + " ث") + "\nأبقِ التطبيق مفتوحًا");
+                        status.setText("تعرّفت على " + d + " من " + todo.size() + " صورة\n" + (d < 5 ? "" : "المتبقي تقريبًا " + (left >= 60 ? left / 60 + " د " : "") + left % 60 + " ث") + "\nتقدر تستخدم الجوال، والفرز يكمل في الخلفية");
+                        KeepAlive.show(this, d, todo.size());
                     });
                 }
             } catch (Exception e) { err = String.valueOf(e.getMessage()); }
@@ -350,6 +352,7 @@ public class MainActivity extends Activity {
             if (Classifier.log) for (Photo p : all) { StringBuilder g = new StringBuilder(); for (Photo.Face f : p.faces) g.append(f.group).append(','); Log.i("PhotoSort", "GROUP " + p.path + " same=" + p.same + p.keepSame + " near=" + p.near + p.keepNear + " country=" + p.country + " place=" + p.place + " who=" + g); }
             ui.post(() -> {
                 busy = false;
+                KeepAlive.stop(this);
                 photos = new ArrayList<>();
                 for (Photo p : all) if (p.cat >= 0) photos.add(p);
                 picked.clear();
@@ -409,7 +412,12 @@ public class MainActivity extends Activity {
             Collections.sort(l, (a, b) -> set(a) != set(b) ? set(a) - set(b) : Boolean.compare(keep(b), keep(a)));
             groups.put(mode == 5 ? SAME : NEAR, l);
         } else if (!rest.isEmpty() || groups.isEmpty() || mode == 0) groups.put(REST[mode], rest);
-        if (!groups.containsKey(group)) group = groups.keySet().iterator().next();
+        if (!groups.containsKey(group) || groups.get(group).isEmpty()) { // open on something to look at
+            group = groups.keySet().iterator().next();
+            for (Map.Entry<String, List<Photo>> e : groups.entrySet()) if (!e.getValue().isEmpty()) { group = e.getKey(); break; }
+        }
+        final View tab = tabs[mode];
+        tab.postDelayed(() -> tab.requestRectangleOnScreen(new Rect(0, 0, tab.getWidth(), tab.getHeight())), 120);
         chips.removeAllViews();
         for (Map.Entry<String, List<Photo>> e : groups.entrySet()) {
             Button b = button(e.getKey() + "  " + e.getValue().size(), false);

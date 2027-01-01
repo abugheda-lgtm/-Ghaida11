@@ -27,7 +27,8 @@ adb install -r "$1"; adb shell appops set --uid $PK MANAGE_EXTERNAL_STORAGE allo
 before=$(adb shell find /sdcard/DCIM/Camera -type f | wc -l)
 adb logcat -G 16M; adb logcat -c; adb shell am start -W -n $PK/.MainActivity; sleep 4; shot 1_home
 tap "فرز كل صور الجوال" || { adb logcat -d | grep -iE "ANR in|AndroidRuntime" | head; exit 0; }
-for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; sleep 3
+sleep 8; adb shell input keyevent HOME; sleep 15; adb shell dumpsys activity services com.ghaida.photosort | grep -m1 isForeground; shot h_background
+for i in $(seq 1 240); do adb logcat -d -s PhotoSort:V | grep -q DONE && break; sleep 2; done; adb shell am start -n $PK/.MainActivity; sleep 4
 adb logcat -d -s PhotoSort:V AndroidRuntime:E | tee shots/log.txt
 shot 2_type; tap "التاريخ"; shot 3_date; tap "الدولة"; shot 4_country; tap "الوجوه"; shot 5_people
 tap "تسمية هذا"; adb shell input text Fahad; tap "حفظ"; shot 6_named; swipe() { adb shell input swipe $1 250 $2 250 300; sleep 1; }; swipe 200 900; tap "المكررة"; shot a_same; tap "المتشابهة"; shot b_near; tap "غير الواضحة"; shot c_blur; tap "منخفضة"; shot d_low; tap "غير الواضحة"; tap "نقل هذا القسم"; tap "=نقل"; sleep 4; shot e_partial; tap "تم"; adb shell ls /sdcard/Pictures; adb shell input keyevent 4; sleep 2; tap "التراجع عن آخر"; tap "=تراجع"; sleep 3; tap "تم"; tap "فرز كل صور الجوال"; sleep 12

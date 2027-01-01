@@ -56,10 +56,13 @@ final class Classifier implements AutoCloseable {
         float area = (float) w * h;
         InputImage im = InputImage.fromBitmap(b, 0);
 
+        // both look at the picture at the same time
+        com.google.android.gms.tasks.Task<List<Face>> seeFaces = faces.process(im);
+        com.google.android.gms.tasks.Task<List<ImageLabel>> seeThings = labeler.process(im);
         float face = 0, widest = 0;
         List<Integer> widths = new ArrayList<>();
         List<Photo.Face> found = new ArrayList<>();
-        for (Face f : Tasks.await(faces.process(im))) {
+        for (Face f : Tasks.await(seeFaces)) {
             Rect r = f.getBoundingBox();
             widths.add(r.width());
             widest = Math.max(widest, r.width());
@@ -70,7 +73,7 @@ final class Classifier implements AutoCloseable {
         p.faces = found;
         float doc = 0, person = 0, view = 0, not = 0;
         StringBuilder names = new StringBuilder();
-        for (ImageLabel l : Tasks.await(labeler.process(im))) {
+        for (ImageLabel l : Tasks.await(seeThings)) {
             float c = l.getConfidence();
             if (PAPER.contains(l.getText())) doc = Math.max(doc, c);
             if (PEOPLE.contains(l.getText())) person = Math.max(person, c);
@@ -86,7 +89,8 @@ final class Classifier implements AutoCloseable {
         float paper = Paper.score(px, s.getWidth(), s.getHeight());
 
         int chars = 0;
-        if (face < 0.12f) for (Text.TextBlock t : Tasks.await(reader.process(im)).getTextBlocks())
+        // reading text is the slowest step, so only pictures that may be a page go through it
+        if (face < 0.12f && (paper >= 0.08f || doc >= 0.5f)) for (Text.TextBlock t : Tasks.await(reader.process(im)).getTextBlocks())
             for (Text.Line l : t.getLines()) if (l.getText().trim().length() > 2) chars += l.getText().trim().length();
         int people = 0; // passers-by far behind the people in the photo are not counted
         for (int x : widths) if (x >= widest * 0.35f) people++;
